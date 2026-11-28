@@ -1,0 +1,51 @@
+name: Build iOS IPA (Safa+)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'ios-safa-plus/**'
+      - '.github/workflows/build-ios-ipa.yml'
+
+jobs:
+  build-ios:
+    name: Build Unsigned iOS IPA
+    runs-on: macos-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios-safa-plus
+        run: xcodegen generate
+
+      - name: Build iOS App (Release, unsigned)
+        working-directory: ios-safa-plus
+        run: |
+          xcodebuild \
+            -project SafaPlus.xcodeproj \
+            -scheme SafaPlus \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGN_IDENTITY="" \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGNING_ALLOWED=NO \
+            build
+
+      - name: Package .ipa
+        working-directory: ios-safa-plus
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/SafaPlus.app Payload/
+          zip -r SafaPlus-unsigned.ipa Payload
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: safa-plus-ios-ipa
+          path: ios-safa-plus/SafaPlus-unsigned.ipa
