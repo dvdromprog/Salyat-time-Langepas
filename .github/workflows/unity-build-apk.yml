@@ -1,0 +1,30 @@
+name: Build Unity Android APK (Optional)
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build-unity-android:
+    name: Build Unity Safa+ APK
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Unity Android APK
+        uses: game-ci/unity-builder@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: unity-safa-plus
+          targetPlatform: Android
+          androidExportType: androidPackage
+          buildName: SafaPlus
+
+      - name: Upload Unity APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: safa-plus-unity-apk
+          path: build/Android/*.apk

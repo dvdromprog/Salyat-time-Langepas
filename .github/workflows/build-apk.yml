@@ -16,6 +16,9 @@ jobs:
     name: Test & Build Debug APK
     runs-on: ubuntu-latest
 
+    env:
+      GRADLE_OPTS: "-Djava.awt.headless=true"
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -25,6 +28,12 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '21'
+
+      - name: Accept Android SDK licenses
+        run: |
+          if [ -n "$ANDROID_HOME" ] && [ -x "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Set up Gradle 9.3.1
         uses: gradle/actions/setup-gradle@v4
@@ -38,22 +47,22 @@ jobs:
           fi
 
       - name: Run unit tests
-        run: gradle :app:testDebugUnitTest --no-daemon
+        run: gradle :app:testDebugUnitTest
 
       - name: Build Debug APK
-        run: gradle :app:assembleDebug --no-daemon
+        run: gradle :app:assembleDebug
 
       - name: Rename APK for distribution
-        run: cp app/build/outputs/apk/debug/app-debug.apk mihrab-debug.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk safa-plus-debug.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: mihrab-debug-apk
-          path: mihrab-debug.apk
+          name: safa-plus-debug-apk
+          path: safa-plus-debug.apk
 
       - name: Publish GitHub Release on tag
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
-          files: mihrab-debug.apk
+          files: safa-plus-debug.apk

@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Mihrab"
+rootProject.name = "SafaPlus"
 
 include(":app")

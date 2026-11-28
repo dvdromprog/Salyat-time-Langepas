@@ -62,4 +62,11 @@ class PrayerUnitTest {
         assertEquals(30, reparsed.days.size)
         assertEquals(calcMonth[14].asrMin, reparsed.days[14].asrMin)
     }
+
+    @Test
+    fun qiblaBearingForMoscowPointsSouthSoutheast() {
+        val qibla = PrayerCalculator.calculateQibla(55.7558, 37.6173)
+        assertTrue("Expected bearing near 176 deg, was ${qibla.bearingDegrees}", qibla.bearingDegrees in 170.0..182.0)
+        assertTrue("Expected distance ~3815 km, was ${qibla.distanceKm}", qibla.distanceKm in 3750.0..3900.0)
+    }
 }

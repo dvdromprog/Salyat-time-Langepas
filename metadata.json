@@ -1,6 +1,6 @@
 {
-  "name": "Михраб",
-  "description": "Определение времени молитвы с астрономическим расчётом и загрузкой собственных расписаний на месяц.",
+  "name": "Safa+",
+  "description": "Определение времени молитвы, 3D-компас Киблы и загрузка собственных расписаний на месяц.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

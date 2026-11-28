@@ -10,9 +10,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.CalendarMonth
+import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material3.CenterAlignedTopAppBar
@@ -43,6 +45,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.example.ui.MainViewModel
+import com.example.ui.screens.Compass3DScreen
 import com.example.ui.screens.DayEditDialog
 import com.example.ui.screens.ImportPreviewDialog
 import com.example.ui.screens.MonthScreen
@@ -53,6 +56,7 @@ import java.util.Locale
 
 const val ROUTE_TODAY = "today"
 const val ROUTE_MONTH = "month"
+const val ROUTE_COMPASS = "compass"
 const val ROUTE_SETTINGS = "settings"
 
 private data class NavTab(
@@ -77,6 +81,13 @@ private val appTabs = listOf(
         selectedIcon = Icons.Filled.CalendarMonth,
         unselectedIcon = Icons.Outlined.CalendarMonth,
         testTag = "nav_tab_month"
+    ),
+    NavTab(
+        route = ROUTE_COMPASS,
+        label = "Компас",
+        selectedIcon = Icons.Filled.Explore,
+        unselectedIcon = Icons.Outlined.Explore,
+        testTag = "nav_tab_compass"
     ),
     NavTab(
         route = ROUTE_SETTINGS,
@@ -138,8 +149,9 @@ fun MihrabApp(viewModel: MainViewModel) {
                 topBar = {
                     val titleText = when (currentRoute) {
                         ROUTE_MONTH -> "Расписание на месяц"
+                        ROUTE_COMPASS -> "Компас Киблы 3D"
                         ROUTE_SETTINGS -> "Настройки"
-                        else -> "Михраб"
+                        else -> "Safa+"
                     }
                     CenterAlignedTopAppBar(
                         title = {
@@ -262,6 +274,9 @@ fun MihrabApp(viewModel: MainViewModel) {
                                     onEditDay = viewModel::startEditingDay,
                                     sampleCsvProvider = viewModel::buildSampleCsvForCurrentMonth
                                 )
+                            }
+                            composable(ROUTE_COMPASS) {
+                                Compass3DScreen(state = state)
                             }
                             composable(ROUTE_SETTINGS) {
                                 SettingsScreen(

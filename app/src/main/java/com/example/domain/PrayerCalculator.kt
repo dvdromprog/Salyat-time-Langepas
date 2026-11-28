@@ -254,4 +254,35 @@ object PrayerCalculator {
         val monthLabel = monthNames.getOrElse(hMonth - 1) { "" }
         return "$hDay $monthLabel $hYear г.х."
     }
+
+    data class QiblaInfo(
+        val bearingDegrees: Double,
+        val distanceKm: Double
+    )
+
+    fun calculateQibla(latitude: Double, longitude: Double): QiblaInfo {
+        val kaabaLat = 21.422487
+        val kaabaLon = 39.826206
+
+        val lat1 = dtr(latitude)
+        val lon1 = dtr(longitude)
+        val lat2 = dtr(kaabaLat)
+        val lon2 = dtr(kaabaLon)
+        val dLon = lon2 - lon1
+
+        val y = sin(dLon) * cos(lat2)
+        val x = cos(lat1) * sin(lat2) - sin(lat1) * cos(lat2) * cos(dLon)
+        val bearing = (rtd(atan2(y, x)) + 360.0) % 360.0
+
+        val dLat = lat2 - lat1
+        val a = sin(dLat / 2.0) * sin(dLat / 2.0) +
+            cos(lat1) * cos(lat2) * sin(dLon / 2.0) * sin(dLon / 2.0)
+        val c = 2.0 * atan2(kotlin.math.sqrt(a), kotlin.math.sqrt((1.0 - a).coerceAtLeast(0.0)))
+        val earthRadiusKm = 6371.0
+
+        return QiblaInfo(
+            bearingDegrees = bearing,
+            distanceKm = earthRadiusKm * c
+        )
+    }
 }
