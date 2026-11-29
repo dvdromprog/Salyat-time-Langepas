@@ -115,7 +115,6 @@ enum class NotificationSoundMode(
     val displayName: String,
     val channelId: String
 ) {
-    ADHAN_CHIME("Мелодия Азана", "prayer_times_adhan_v3"),
     SYSTEM_DEFAULT("Системный звук", "prayer_times_system_v2"),
     CUSTOM_FILE("Свой файл", "prayer_times_custom_v3"),
     SILENT("Без звука", "prayer_times_silent_v2")
@@ -124,7 +123,7 @@ enum class NotificationSoundMode(
 data class NotificationSettings(
     val enabled: Boolean = false,
     val leadMinutes: Int = 0, // 0, 5, 10, 15
-    val soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+    val soundMode: NotificationSoundMode = NotificationSoundMode.SYSTEM_DEFAULT,
     val customSoundName: String = "",
     val customSoundPath: String = "",
     val fajrEnabled: Boolean = true,
@@ -174,7 +173,9 @@ data class PrayerSettings(
     val offsets: PrayerOffsets = PrayerOffsets(),
     val notifications: NotificationSettings = NotificationSettings(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val preferCalculatedPreview: Boolean = false
+    val preferCalculatedPreview: Boolean = false,
+    val widgetScalePercent: Int = 85,
+    val widgetShowPrayerStrip: Boolean = true
 )
 
 data class CityPreset(

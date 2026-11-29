@@ -10,6 +10,7 @@ import android.util.Log
 import com.example.domain.MonthlyScheduleParser
 import com.example.domain.ParsedMonthDraft
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.content
@@ -118,8 +119,10 @@ class FirebasePhotoScheduleExtractor(
         optionalProperties = listOf("rejectionReason", "name", "year", "month")
     )
 
-    private val model by lazy {
-        Firebase.ai.generativeModel(
+    private fun getOrInitScheduleModel(): GenerativeModel {
+        val app = ensureFirebaseApp(context)
+            ?: throw IllegalStateException("Firebase не настроен в этой сборке APK (отсутствует конфигурация google-services.json).")
+        return Firebase.ai(app = app).generativeModel(
             modelName = "gemini-3.8-flash",
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
@@ -128,8 +131,10 @@ class FirebasePhotoScheduleExtractor(
         )
     }
 
-    private val vkModel by lazy {
-        Firebase.ai.generativeModel(
+    private fun getOrInitVkModel(): GenerativeModel {
+        val app = ensureFirebaseApp(context)
+            ?: throw IllegalStateException("Firebase не настроен в этой сборке APK (отсутствует конфигурация google-services.json).")
+        return Firebase.ai(app = app).generativeModel(
             modelName = "gemini-3.8-flash",
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
@@ -169,8 +174,9 @@ class FirebasePhotoScheduleExtractor(
                 4. Верни только данные, видимые на изображении, без выдумывания отсутствующих дней.
             """.trimIndent()
 
+            val activeModel = getOrInitScheduleModel()
             val response = withTimeout(60_000L) {
-                model.generateContent(
+                activeModel.generateContent(
                     content {
                         image(bitmap)
                         text(promptText)
@@ -202,7 +208,7 @@ class FirebasePhotoScheduleExtractor(
         } catch (e: Exception) {
             Log.e(TAG, "Photo schedule extraction failed", e)
             PhotoExtractionResult.Error(
-                e.localizedMessage ?: "Ошибка распознавания расписания по фото."
+                formatAiError(e, "Ошибка распознавания расписания по фото.")
             )
         } finally {
             if (!bitmap.isRecycled) {
@@ -219,15 +225,16 @@ class FirebasePhotoScheduleExtractor(
     ): VkPhotoInspectionResult {
         return try {
             val promptText = """
-                Перед тобой изображение из поста сообщества мечети ВКонтакте.
+                Перед тобой изображение из записи на стене сообщества мечети ВКонтакте.
                 СНАЧАЛА определи: это именно ФОТО / ТАБЛИЦА / КАРТИНКА С ВРЕМЕНЕМ МОЛИТВ (намазов)?
                 - Установи isPrayerSchedule = true ТОЛЬКО если на картинке есть названия молитв (Фаджр/Иртә/Утр., Восход/Шурук, Зухр/Обед/Өйлә, Аср/Икенде, Магриб/Ахшам, Иша/Ястү) и таблица или список времени молитв по дням.
                 - Если это обычное фото мечети, объявление о мероприятии/сборе/лекции, поздравление с праздником или аят без таблицы времени молитв — установи isPrayerSchedule = false, days = [] и кратко укажи причину в rejectionReason.
                 - Если isPrayerSchedule = true, извлеки все видимые строки в days с временами в строгом 24-часовом формате ЧЧ:ММ (например 05:14, 13:15, 16:30), а также заполни year, month (1..12) и name при наличии.
             """.trimIndent()
 
+            val activeVkModel = getOrInitVkModel()
             val response = withTimeout(45_000L) {
-                vkModel.generateContent(
+                activeVkModel.generateContent(
                     content {
                         image(bitmap)
                         text(promptText)
@@ -262,16 +269,32 @@ class FirebasePhotoScheduleExtractor(
             }
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "VK photo inspection timed out", e)
-            VkPhotoInspectionResult.Error("Превышено время ожидания при разборе фото из ВК.")
+            VkPhotoInspectionResult.Error("Превышено время ожидания при разборе фото со стены ВК.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "VK photo inspection failed", e)
-            VkPhotoInspectionResult.Error(e.localizedMessage ?: "Ошибка анализа фото из ВК")
+            VkPhotoInspectionResult.Error(
+                formatAiError(e, "Ошибка анализа фото со стены ВК.")
+            )
         } finally {
             if (!bitmap.isRecycled) {
                 bitmap.recycle()
             }
+        }
+    }
+
+    private fun formatAiError(e: Exception, fallback: String): String {
+        val raw = e.localizedMessage?.trim().orEmpty()
+        return when {
+            raw.contains("403") || raw.contains("AppCheck", ignoreCase = true) || raw.contains("App Check", ignoreCase = true) ->
+                "Сервис распознавания отклонил запрос проверки приложения (App Check): $raw"
+            raw.contains("FirebaseApp", ignoreCase = true) ->
+                "Не удалось инициализировать модуль распознавания Firebase: $raw"
+            raw.contains("Unable to resolve host", ignoreCase = true) || raw.contains("network", ignoreCase = true) ->
+                "Нет подключения к серверу распознавания. Проверьте интернет ($raw)."
+            raw.isNotBlank() -> raw
+            else -> fallback
         }
     }
 

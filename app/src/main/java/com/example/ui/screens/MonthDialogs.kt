@@ -111,8 +111,8 @@ fun UploadOptionsBottomSheet(
             Spacer(modifier = Modifier.height(4.dp))
 
             ListItem(
-                headlineContent = { Text("Из постов ВКонтакте (mechetlangepas)") },
-                supportingContent = { Text("Подтянуть посты со страницы мечети, выбрать только фото времени молитв и создать таблицу") },
+                headlineContent = { Text("Со стены ВКонтакте (mechetlangepas)") },
+                supportingContent = { Text("Подтянуть записи со стены мечети, выбрать только фото времени молитв и создать таблицу") },
                 leadingContent = {
                     Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 },
@@ -520,17 +520,17 @@ fun VkSyncDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         icon = { Icon(Icons.Filled.Public, contentDescription = null) },
-        title = { Text("Импорт из ВКонтакте") },
+        title = { Text("Загрузка со стены ВКонтакте") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Приложение загрузит последние посты сообщества, автоматически отфильтрует только фотографии с расписанием молитв (пропуская объявления и обычные фото) и преобразует таблицу в расписание.",
+                    text = "Приложение загрузит последние записи со стены сообщества, автоматически отфильтрует только фотографии с расписанием молитв (пропуская объявления и обычные фото) и преобразует таблицу в расписание.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedTextField(
                     value = url,
                     onValueChange = { url = it },
-                    label = { Text("Ссылка на страницу ВК") },
+                    label = { Text("Ссылка на стену ВК") },
                     singleLine = true,
                     modifier = Modifier
                         .fillMaxWidth()
@@ -546,7 +546,7 @@ fun VkSyncDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Открыть страницу в браузере")
+                    Text("Открыть стену в браузере")
                 }
             }
         },
@@ -556,7 +556,7 @@ fun VkSyncDialog(
                 enabled = url.isNotBlank(),
                 modifier = Modifier.testTag("vk_start_sync_button")
             ) {
-                Text("Подтянуть расписание")
+                Text("Загрузить со стены")
             }
         },
         dismissButton = {

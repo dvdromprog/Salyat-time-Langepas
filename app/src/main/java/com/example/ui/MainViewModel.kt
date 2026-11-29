@@ -378,32 +378,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         viewModelScope.launch {
             photoUiStatus.value = false to null
-            vkSyncState.value = Triple("Загружаем посты $normalizedUrl…", emptyList(), normalizedUrl)
+            vkSyncState.value = Triple("Загружаем записи со стены $normalizedUrl…", emptyList(), normalizedUrl)
 
-            when (val fetchResult = VkScheduleFetcher.fetchWallPhotoCandidates(normalizedUrl)) {
+            when (val fetchResult = VkScheduleFetcher.fetchWallPhotoCandidates(normalizedUrl, context = getApplication())) {
                 is VkFetchResult.Error -> {
                     vkSyncState.value = Triple(null, emptyList(), fetchResult.normalizedUrl)
                     photoUiStatus.value = false to fetchResult.message
                     _snackbarEvents.tryEmit(fetchResult.message)
                 }
                 is VkFetchResult.Success -> {
-                    val candidates = fetchResult.candidates.take(8)
+                    val candidates = fetchResult.candidates.take(10)
                     val foundSchedules = mutableListOf<VkRecognizedSchedule>()
-                    var skippedNonSchedule = 0
+                    var rejectedNonSchedule = 0
                     var inspectedCount = 0
                     var lastInspectionError: String? = null
 
                     for ((idx, candidate) in candidates.withIndex()) {
                         vkSyncState.value = Triple(
-                            "Проверяем фото ${idx + 1} из ${candidates.size} (отбираем только расписание молитв)…",
+                            "Проверяем фото ${idx + 1} из ${candidates.size} со стены (отбираем расписание молитв)…",
                             emptyList(),
                             fetchResult.normalizedUrl
                         )
-                        val bitmap = VkScheduleFetcher.downloadCandidateBitmap(candidate.imageUrl)
-                        if (bitmap == null) {
-                            skippedNonSchedule++
-                            continue
-                        }
+                        val bitmap = VkScheduleFetcher.downloadCandidateBitmap(candidate.imageUrl) ?: continue
                         inspectedCount++
                         when (
                             val inspection = photoExtractor.inspectAndExtractVkPhoto(
@@ -419,7 +415,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                 if (foundSchedules.size >= 3) break
                             }
                             is VkPhotoInspectionResult.NotPrayerSchedule -> {
-                                skippedNonSchedule++
+                                rejectedNonSchedule++
                             }
                             is VkPhotoInspectionResult.Error -> {
                                 lastInspectionError = inspection.message
@@ -433,25 +429,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         foundSchedules.size == 1 -> {
                             val item = foundSchedules.first()
                             pendingImportDraft.value = item.draft
-                            val filterNote = if (skippedNonSchedule > 0) {
-                                " (отфильтровано других фото: $skippedNonSchedule)"
+                            val filterNote = if (rejectedNonSchedule > 0) {
+                                " (отфильтровано других фото: $rejectedNonSchedule)"
                             } else ""
                             _snackbarEvents.tryEmit(
-                                "Найдено расписание из ВК: ${item.draft.days.size} дн.$filterNote"
+                                "Найдено расписание со стены ВК: ${item.draft.days.size} дн.$filterNote"
                             )
                         }
                         foundSchedules.size > 1 -> {
                             vkSyncState.value = Triple(null, foundSchedules, fetchResult.normalizedUrl)
                             _snackbarEvents.tryEmit(
-                                "Найдено расписаний по фото из ВК: ${foundSchedules.size}"
+                                "Найдено расписаний со стены ВК: ${foundSchedules.size}"
                             )
                         }
-                        lastInspectionError != null && inspectedCount > 0 && skippedNonSchedule == 0 -> {
+                        lastInspectionError != null && rejectedNonSchedule == 0 -> {
                             photoUiStatus.value = false to lastInspectionError
                             _snackbarEvents.tryEmit(lastInspectionError)
                         }
                         else -> {
-                            val msg = "В последних постах $normalizedUrl не найдено фото с расписанием молитв (проверено фото: $inspectedCount, пропущено без расписания: $skippedNonSchedule)."
+                            val msg = "В последних записях на стене $normalizedUrl не найдено фото с расписанием молитв (проверено фото: $inspectedCount, пропущено без расписания: $rejectedNonSchedule)."
                             photoUiStatus.value = false to msg
                             _snackbarEvents.tryEmit(msg)
                         }
@@ -881,6 +877,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateThemeMode(mode: ThemeMode) {
         viewModelScope.launch { repository.updateThemeMode(mode) }
+    }
+
+    fun updateWidgetScalePercent(percent: Int) {
+        val clamped = percent.coerceIn(70, 135)
+        viewModelScope.launch {
+            repository.setWidgetScalePercent(clamped)
+            PrayerWidgetUpdater.updateNextPrayerWidgets(getApplication())
+        }
+    }
+
+    fun updateWidgetShowPrayerStrip(show: Boolean) {
+        viewModelScope.launch {
+            repository.setWidgetShowPrayerStrip(show)
+            PrayerWidgetUpdater.updateNextPrayerWidgets(getApplication())
+        }
     }
 
     fun emitMessage(message: String) {

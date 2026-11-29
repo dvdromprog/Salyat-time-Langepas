@@ -149,4 +149,116 @@ object QiblaWidgetRenderer {
 
         return bitmap
     }
+
+    /**
+     * Compact 1x1 Qibla arrow-only dial with no text labels.
+     */
+    fun renderMiniArrowBitmap(
+        qiblaBearingDeg: Float,
+        phoneAzimuthDeg: Float? = null,
+        sizePx: Int = 220
+    ): Bitmap {
+        val bitmap = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val cx = sizePx / 2f
+        val cy = sizePx / 2f
+        val outerR = sizePx * 0.45f
+        val rotationOffset = -(phoneAzimuthDeg ?: 0f)
+
+        // Subtle emerald circular disc + thin gold ring
+        val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xEB092A28.toInt()
+        }
+        canvas.drawCircle(cx, cy, outerR, bgPaint)
+
+        val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (sizePx * 0.025f).coerceAtLeast(3f)
+            color = 0xAAD4AF37.toInt()
+        }
+        canvas.drawCircle(cx, cy, outerR * 0.94f, ringPaint)
+
+        // Minimal 4-point subtle direction ticks
+        val tickPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            strokeWidth = (sizePx * 0.018f).coerceAtLeast(2f)
+            strokeCap = Paint.Cap.ROUND
+            color = 0x55FFFFFF
+        }
+        canvas.save()
+        canvas.rotate(rotationOffset, cx, cy)
+        for (deg in listOf(0, 90, 180, 270)) {
+            val rad = Math.toRadians(deg.toDouble() - 90.0)
+            val r1 = outerR * 0.87f
+            val r2 = outerR * 0.77f
+            tickPaint.color = if (deg == 0) 0xFFE65A47.toInt() else 0x55D4AF37
+            canvas.drawLine(
+                cx + (r1 * cos(rad)).toFloat(),
+                cy + (r1 * sin(rad)).toFloat(),
+                cx + (r2 * cos(rad)).toFloat(),
+                cy + (r2 * sin(rad)).toFloat(),
+                tickPaint
+            )
+        }
+        canvas.restore()
+
+        // Bold faceted golden arrow pointing strictly toward Qibla
+        canvas.save()
+        canvas.rotate(qiblaBearingDeg + rotationOffset, cx, cy)
+        val tipY = cy - outerR * 0.78f
+        val tailY = cy + outerR * 0.46f
+        val halfW = outerR * 0.17f
+
+        val leftPath = Path().apply {
+            moveTo(cx, tipY)
+            lineTo(cx - halfW, cy + outerR * 0.06f)
+            lineTo(cx, cy - outerR * 0.02f)
+            close()
+        }
+        val rightPath = Path().apply {
+            moveTo(cx, tipY)
+            lineTo(cx + halfW, cy + outerR * 0.06f)
+            lineTo(cx, cy - outerR * 0.02f)
+            close()
+        }
+        val tailPath = Path().apply {
+            moveTo(cx, tailY)
+            lineTo(cx - halfW * 0.72f, cy + outerR * 0.05f)
+            lineTo(cx, cy - outerR * 0.02f)
+            lineTo(cx + halfW * 0.72f, cy + outerR * 0.05f)
+            close()
+        }
+
+        canvas.drawPath(leftPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFF5D87B.toInt() })
+        canvas.drawPath(rightPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFB8891E.toInt() })
+        canvas.drawPath(tailPath, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x4DFFFFFF })
+
+        // Minimal Kaaba cube at arrow base/tip accent
+        val kaabaSize = outerR * 0.13f
+        val ky = tipY - kaabaSize * 0.05f
+        canvas.drawRect(
+            cx - kaabaSize / 2,
+            ky,
+            cx + kaabaSize / 2,
+            ky + kaabaSize,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.BLACK }
+        )
+        canvas.drawRect(
+            cx - kaabaSize / 2,
+            ky,
+            cx + kaabaSize / 2,
+            ky + kaabaSize,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = (sizePx * 0.012f).coerceAtLeast(1.8f)
+                color = 0xFFD4AF37.toInt()
+            }
+        )
+        canvas.restore()
+
+        // Center pivot
+        canvas.drawCircle(cx, cy, outerR * 0.085f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFD4AF37.toInt() })
+        canvas.drawCircle(cx, cy, outerR * 0.04f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFF092A28.toInt() })
+
+        return bitmap
+    }
 }

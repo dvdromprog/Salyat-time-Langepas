@@ -15,6 +15,27 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Read app patch version & changelog notes
+        run: |
+          APP_VERSION=$(grep -E 'versionName\s*=' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          echo "APP_VERSION=$APP_VERSION" >> "$GITHUB_ENV"
+          if [ -f CHANGELOG.md ]; then
+            awk -v ver="## ver. $APP_VERSION" '
+              index($0, ver) == 1 { capture=1 }
+              capture && /^## / && index($0, ver) != 1 { exit }
+              capture { print }
+            ' CHANGELOG.md > patch-notes.txt
+          fi
+          if [ ! -s patch-notes.txt ]; then
+            echo "## ver. $APP_VERSION" > patch-notes.txt
+            echo "- $(git log -1 --pretty=%B | head -n 5)" >> patch-notes.txt
+          fi
+          {
+            echo "### SafaUpTime — ver. $APP_VERSION"
+            echo ""
+            cat patch-notes.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - uses: actions/setup-java@v5
         with:
           java-version: '21'
@@ -49,7 +70,10 @@ jobs:
             gradle :app:assembleDebug
           fi
 
+      - name: Rename APK for distribution
+        run: cp app/build/outputs/apk/debug/app-debug.apk SafaUpTime.apk
+
       - uses: actions/upload-artifact@v4
         with:
-          name: safa-plus-debug
-          path: app/build/outputs/apk/debug/*.apk
+          name: SafaUpTime
+          path: SafaUpTime.apk

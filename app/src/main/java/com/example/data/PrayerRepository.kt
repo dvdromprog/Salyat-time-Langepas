@@ -303,6 +303,12 @@ class PrayerRepository(
     suspend fun setPreferCalculatedPreview(preferCalc: Boolean) =
         settingsStore.setPreferCalculatedPreview(preferCalc)
 
+    suspend fun setWidgetScalePercent(percent: Int) =
+        settingsStore.setWidgetScalePercent(percent)
+
+    suspend fun setWidgetShowPrayerStrip(show: Boolean) =
+        settingsStore.setWidgetShowPrayerStrip(show)
+
     fun parseScheduleText(
         rawContent: String,
         defaultYear: Int,

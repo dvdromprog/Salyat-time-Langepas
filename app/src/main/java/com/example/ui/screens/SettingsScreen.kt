@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import com.example.BuildConfig
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -67,6 +68,7 @@ import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -119,6 +121,10 @@ fun SettingsScreen(
     onTogglePrayerNotification: (PrayerType, Boolean) -> Unit,
     onSendTestNotification: () -> Unit,
     onUpdateTheme: (ThemeMode) -> Unit,
+    onSetWidgetScalePercent: (Int) -> Unit,
+    onSetWidgetShowPrayerStrip: (Boolean) -> Unit,
+    onToggleComparison: (Boolean) -> Unit,
+    onNavigateToMonth: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -533,44 +539,44 @@ fun SettingsScreen(
                     icon = Icons.Filled.Widgets
                 ) {
                     Text(
-                        text = "Добавьте на главный экран телефона виджет ближайшего времени намаза и отдельный виджет компаса Киблы.",
+                        text = "Компактный виджет времени намаза и два варианта виджета Киблы: полный компас или мини-стрелка (1×1).",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+
+                    Button(
+                        onClick = {
+                            val res = PrayerWidgetUpdater.requestPinNextPrayerWidget(context)
+                            if (res == PinWidgetResult.LAUNCHED) {
+                                onShowMessage("Запрос на добавление виджета времени отправлен")
+                            } else {
+                                showWidgetManualHint = "Время намаза (SAFA)"
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pin_next_prayer_widget_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Schedule,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Виджет времени молитвы")
+                    }
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Button(
-                            onClick = {
-                                val res = PrayerWidgetUpdater.requestPinNextPrayerWidget(context)
-                                if (res == PinWidgetResult.LAUNCHED) {
-                                    onShowMessage("Запрос на добавление виджета времени отправлен")
-                                } else {
-                                    showWidgetManualHint = "Время намаза (Safa+)"
-                                }
-                            },
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("pin_next_prayer_widget_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Schedule,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Время молитвы")
-                        }
-
                         OutlinedButton(
                             onClick = {
                                 val res = PrayerWidgetUpdater.requestPinCompassWidget(context)
                                 if (res == PinWidgetResult.LAUNCHED) {
                                     onShowMessage("Запрос на добавление виджета компаса отправлен")
                                 } else {
-                                    showWidgetManualHint = "Компас Киблы (Safa+)"
+                                    showWidgetManualHint = "Компас Киблы (SAFA)"
                                 }
                             },
                             modifier = Modifier
@@ -583,7 +589,107 @@ fun SettingsScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Компас Киблы")
+                            Text("Компас (полный)")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val res = PrayerWidgetUpdater.requestPinMiniArrowWidget(context)
+                                if (res == PinWidgetResult.LAUNCHED) {
+                                    onShowMessage("Запрос на добавление мини-стрелки Киблы отправлен")
+                                } else {
+                                    showWidgetManualHint = "Стрелка Киблы (мини)"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pin_mini_arrow_widget_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Explore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Стрелка (мини)")
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Размер основного виджета",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                            Text(
+                                text = "${settings.widgetScalePercent}%",
+                                fontFamily = JetBrainsMonoFamily,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                        Slider(
+                            value = settings.widgetScalePercent.toFloat(),
+                            onValueChange = { value ->
+                                val stepped = ((value / 5f).toInt() * 5).coerceIn(70, 135)
+                                onSetWidgetScalePercent(stepped)
+                            },
+                            valueRange = 70f..135f,
+                            steps = 12,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("widget_size_slider")
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            listOf(
+                                75 to "Мини 75%",
+                                85 to "Компакт 85%",
+                                100 to "Средний 100%",
+                                120 to "Крупный 120%"
+                            ).forEach { (pct, label) ->
+                                FilterChip(
+                                    selected = settings.widgetScalePercent == pct,
+                                    onClick = { onSetWidgetScalePercent(pct) },
+                                    label = { Text(label) },
+                                    modifier = Modifier.testTag("widget_size_preset_$pct")
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clickable { onSetWidgetShowPrayerStrip(!settings.widgetShowPrayerStrip) }
+                                .padding(vertical = 2.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Полоса всех молитв в виджете",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Показывать нижнюю строку при достаточной высоте виджета",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = settings.widgetShowPrayerStrip,
+                                onCheckedChange = onSetWidgetShowPrayerStrip,
+                                modifier = Modifier.testTag("widget_show_strip_switch")
+                            )
                         }
                     }
                 }
@@ -655,6 +761,49 @@ fun SettingsScreen(
                             .clickable { showHighLatDialog = true }
                             .testTag("settings_high_lat_item")
                     )
+
+                    if (state.today.hasCustomForCurrentMonth) {
+                        HorizontalDivider()
+                        Text(
+                            text = "Источник расписания на сегодня",
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                        SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                            SegmentedButton(
+                                selected = !settings.preferCalculatedPreview,
+                                onClick = { onToggleComparison(false) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 0, count = 2),
+                                modifier = Modifier.testTag("settings_source_custom")
+                            ) {
+                                Text("Своё расписание")
+                            }
+                            SegmentedButton(
+                                selected = settings.preferCalculatedPreview,
+                                onClick = { onToggleComparison(true) },
+                                shape = SegmentedButtonDefaults.itemShape(index = 1, count = 2),
+                                modifier = Modifier.testTag("settings_source_calculated")
+                            ) {
+                                Text("Авто-расчёт")
+                            }
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    OutlinedButton(
+                        onClick = onNavigateToMonth,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("settings_open_monthly_schedule_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.TableChart,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Свои вычисления на месяц")
+                    }
                 }
             }
 
@@ -737,6 +886,15 @@ fun SettingsScreen(
                         Text("Справка: формат CSV и JSON на месяц")
                     }
                 }
+            }
+
+            item(key = "app_version_footer") {
+                Text(
+                    text = "SAFA • ver. ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp)
+                )
             }
 
             item(key = "settings_bottom_spacer") {
@@ -937,7 +1095,7 @@ fun SettingsScreen(
                         "Чтобы добавить его вручную:\n" +
                         "1. Нажмите и удерживайте пустое место на рабочем столе.\n" +
                         "2. Откройте раздел «Виджеты».\n" +
-                        "3. Найдите Safa+ и перетащите виджет «$widgetName» на экран."
+                        "3. Найдите SAFA и перетащите виджет «$widgetName» на экран."
                 )
             },
             confirmButton = {

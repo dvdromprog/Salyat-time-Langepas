@@ -65,6 +65,10 @@ class SettingsDataStore(private val context: Context) {
         val ADHKAR_SHOW_TRANSLATION = booleanPreferencesKey("adhkar_show_translation")
         val ADHKAR_DATE_KEY = stringPreferencesKey("adhkar_date_key")
         val ADHKAR_COUNTS_JSON = stringPreferencesKey("adhkar_counts_json")
+
+        // Widgets
+        val WIDGET_SCALE_PERCENT = intPreferencesKey("widget_scale_percent")
+        val WIDGET_SHOW_STRIP = booleanPreferencesKey("widget_show_strip")
     }
 
     val settingsFlow: Flow<PrayerSettings> = context.settingsDataStore.data.map { prefs ->
@@ -97,7 +101,7 @@ class SettingsDataStore(private val context: Context) {
                 leadMinutes = prefs[Keys.NOTIF_LEAD_MINUTES] ?: 0,
                 soundMode = prefs[Keys.NOTIF_SOUND_MODE]?.let { name ->
                     NotificationSoundMode.entries.find { it.name == name }
-                } ?: NotificationSoundMode.ADHAN_CHIME,
+                } ?: NotificationSoundMode.SYSTEM_DEFAULT,
                 customSoundName = prefs[Keys.NOTIF_CUSTOM_SOUND_NAME] ?: "",
                 customSoundPath = prefs[Keys.NOTIF_CUSTOM_SOUND_PATH] ?: "",
                 fajrEnabled = prefs[Keys.NOTIF_FAJR] ?: true,
@@ -110,7 +114,9 @@ class SettingsDataStore(private val context: Context) {
             themeMode = prefs[Keys.THEME_MODE]?.let { name ->
                 ThemeMode.entries.find { it.name == name }
             } ?: ThemeMode.SYSTEM,
-            preferCalculatedPreview = prefs[Keys.PREFER_CALC_PREVIEW] ?: false
+            preferCalculatedPreview = prefs[Keys.PREFER_CALC_PREVIEW] ?: false,
+            widgetScalePercent = (prefs[Keys.WIDGET_SCALE_PERCENT] ?: 85).coerceIn(70, 135),
+            widgetShowPrayerStrip = prefs[Keys.WIDGET_SHOW_STRIP] ?: true
         )
     }
 
@@ -248,6 +254,18 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setPreferCalculatedPreview(preferCalc: Boolean) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.PREFER_CALC_PREVIEW] = preferCalc
+        }
+    }
+
+    suspend fun setWidgetScalePercent(percent: Int) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.WIDGET_SCALE_PERCENT] = percent.coerceIn(70, 135)
+        }
+    }
+
+    suspend fun setWidgetShowPrayerStrip(show: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.WIDGET_SHOW_STRIP] = show
         }
     }
 }

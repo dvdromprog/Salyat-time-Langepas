@@ -1,6 +1,7 @@
 package com.example
 
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.ai.ensureFirebaseApp
 import com.example.data.notifications.PrayerNotificationHelper
 import com.example.data.vk.DEFAULT_VK_MOSQUE_URL
 import com.example.data.vk.VkScheduleFetcher
@@ -13,7 +14,10 @@ import com.example.domain.PrayerCalculator
 import com.example.domain.PrayerSettings
 import com.example.domain.PrayerType
 import com.example.domain.formatMinutes
+import com.example.widget.PrayerWidgetUpdater
 import com.example.widget.QiblaWidgetRenderer
+import com.google.firebase.Firebase
+import com.google.firebase.ai.ai
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -126,13 +130,10 @@ class PrayerUnitTest {
     fun notificationSoundModesHaveUniqueChannelsAndResolveUris() {
         val channelIds = NotificationSoundMode.entries.map { it.channelId }.toSet()
         assertEquals(NotificationSoundMode.entries.size, channelIds.size)
-        assertEquals(NotificationSoundMode.ADHAN_CHIME, NotificationSettings().soundMode)
+        assertEquals(NotificationSoundMode.SYSTEM_DEFAULT, NotificationSettings().soundMode)
+        assertFalse(NotificationSoundMode.entries.any { it.name == "ADHAN_CHIME" })
 
         val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
-        val adhanUri = PrayerNotificationHelper.resolveSoundUri(ctx, NotificationSoundMode.ADHAN_CHIME)
-        assertNotNull(adhanUri)
-        assertEquals(android.content.ContentResolver.SCHEME_ANDROID_RESOURCE, adhanUri?.scheme)
-        assertTrue(adhanUri.toString().endsWith("/${R.raw.safa_adhan_chime}"))
         assertNull(PrayerNotificationHelper.resolveSoundUri(ctx, NotificationSoundMode.SILENT))
         assertNull(PrayerNotificationHelper.resolveSoundUri(ctx, NotificationSoundMode.CUSTOM_FILE, ""))
 
@@ -143,7 +144,7 @@ class PrayerUnitTest {
     }
 
     @Test
-    fun qiblaWidgetRendererProducesDialBitmap() {
+    fun qiblaWidgetRendererProducesDialAndMiniArrowBitmaps() {
         val bmp = QiblaWidgetRenderer.renderDialBitmap(
             qiblaBearingDeg = 176f,
             phoneAzimuthDeg = 42f,
@@ -151,6 +152,45 @@ class PrayerUnitTest {
         )
         assertEquals(300, bmp.width)
         assertEquals(300, bmp.height)
+
+        val miniBmp = QiblaWidgetRenderer.renderMiniArrowBitmap(
+            qiblaBearingDeg = 176f,
+            phoneAzimuthDeg = 42f,
+            sizePx = 180
+        )
+        assertEquals(180, miniBmp.width)
+        assertEquals(180, miniBmp.height)
+    }
+
+    @Test
+    fun mainWidgetLayoutSpecAdaptsToCompactAndCustomSizes() {
+        val compactSpec = PrayerWidgetUpdater.computeMainWidgetLayout(
+            minWidthDp = 180,
+            minHeightDp = 56,
+            scalePercent = 75,
+            showStripPref = true
+        )
+        assertFalse(compactSpec.showBottomStrip)
+        assertFalse(compactSpec.showNextCaption)
+        assertTrue(compactSpec.nameSp < 15f)
+
+        val largeSpec = PrayerWidgetUpdater.computeMainWidgetLayout(
+            minWidthDp = 280,
+            minHeightDp = 130,
+            scalePercent = 125,
+            showStripPref = true
+        )
+        assertTrue(largeSpec.showBottomStrip)
+        assertTrue(largeSpec.showNextCaption)
+        assertTrue(largeSpec.timeSp > compactSpec.timeSp)
+
+        val hiddenStripSpec = PrayerWidgetUpdater.computeMainWidgetLayout(
+            minWidthDp = 280,
+            minHeightDp = 130,
+            scalePercent = 100,
+            showStripPref = false
+        )
+        assertFalse(hiddenStripSpec.showBottomStrip)
     }
 
     @Test
@@ -241,5 +281,52 @@ class PrayerUnitTest {
         assertEquals("wall-100_2", candidates[0].postId)
         assertTrue(candidates[0].keywordScore > 0)
         assertEquals("https://sun9-11.userapi.com/impf/mosque_photo.jpg?size=1280x960", candidates[1].imageUrl)
+    }
+
+    @Test
+    fun vkWallExtractorKeepsNestedWiBodyWithWallItemAndParsesModernWallEntries() {
+        assertEquals(
+            listOf("https://m.vk.ru/mechetlangepas?own=1", "https://m.vk.ru/mechetlangepas"),
+            VkScheduleFetcher.buildWallRequestUrls("https://m.vk.ru/mechetlangepas")
+        )
+
+        val classicNestedHtml = """
+            <div class="wall_item" id="wall-222_15">
+                <a class="wi_date" href="/wall-222_15">сегодня в 08:30</a>
+                <div class="wi_body">
+                    <div class="pi_text">Запись на стене: расписание намаза на декабрь</div>
+                    <img srcset="https://sun9-5.vkusercdn.net/img_s.jpg 320w, https://sun9-5.vkusercdn.net/img_xl.jpg 1280w" />
+                </div>
+            </div>
+        """.trimIndent()
+
+        val classicCandidates = VkScheduleFetcher.extractPhotoCandidatesFromHtml(classicNestedHtml)
+        assertEquals(1, classicCandidates.size)
+        assertEquals("wall-222_15", classicCandidates[0].postId)
+        assertEquals("сегодня в 08:30", classicCandidates[0].postDate)
+        assertEquals("https://sun9-5.vkusercdn.net/img_xl.jpg", classicCandidates[0].imageUrl)
+        assertTrue(classicCandidates[0].keywordScore > 0)
+
+        val modernSpaHtml = """
+            <article data-post-id="wall-333_77">
+                <div>Расписание времени молитв (Фаджр, Зухр, Аср, Магриб, Иша)</div>
+                <script>{"orig_url":"https://sun9-77.userapi.com/c999/schedule_dec.jpg"}</script>
+            </article>
+        """.trimIndent()
+
+        val modernCandidates = VkScheduleFetcher.extractPhotoCandidatesFromHtml(modernSpaHtml)
+        assertEquals(1, modernCandidates.size)
+        assertEquals("wall-333_77", modernCandidates[0].postId)
+        assertEquals("https://sun9-77.userapi.com/c999/schedule_dec.jpg", modernCandidates[0].imageUrl)
+        assertTrue(modernCandidates[0].keywordScore >= 4)
+    }
+
+    @Test
+    fun ensureFirebaseAppInitializesAndConstructsAiInstance() {
+        val ctx = ApplicationProvider.getApplicationContext<android.content.Context>()
+        val app = ensureFirebaseApp(ctx)
+        assertNotNull("FirebaseApp should initialize from bundled resources", app)
+        val aiClient = Firebase.ai(app = app!!)
+        assertNotNull(aiClient)
     }
 }

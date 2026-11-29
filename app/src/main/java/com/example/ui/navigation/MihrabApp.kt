@@ -253,7 +253,7 @@ fun MihrabApp(
                         ROUTE_ADHKAR -> "Утренние и вечерние азкары"
                         ROUTE_COMPASS -> "Компас Киблы 3D"
                         ROUTE_SETTINGS -> "Настройки"
-                        else -> "Safa+"
+                        else -> "SAFA"
                     }
                     CenterAlignedTopAppBar(
                         title = {
@@ -395,11 +395,7 @@ fun MihrabApp(
                         ) {
                             composable(ROUTE_TODAY) {
                                 TodayScreen(
-                                    state = state,
-                                    onToggleComparison = viewModel::togglePreferCalculatedPreview,
-                                    onShowMessage = viewModel::emitMessage,
-                                    onNavigateToMonth = { navigateToTab(ROUTE_MONTH) },
-                                    onNavigateToSettings = { navigateToTab(ROUTE_SETTINGS) }
+                                    state = state
                                 )
                             }
                             composable(ROUTE_MONTH) {
@@ -477,8 +473,7 @@ fun MihrabApp(
                             }
                             composable(ROUTE_COMPASS) {
                                 Compass3DScreen(
-                                    state = state,
-                                    onShowMessage = viewModel::emitMessage
+                                    state = state
                                 )
                             }
                             composable(ROUTE_SETTINGS) {
@@ -500,6 +495,10 @@ fun MihrabApp(
                                     onTogglePrayerNotification = viewModel::togglePrayerNotification,
                                     onSendTestNotification = viewModel::sendTestNotification,
                                     onUpdateTheme = viewModel::updateThemeMode,
+                                    onSetWidgetScalePercent = viewModel::updateWidgetScalePercent,
+                                    onSetWidgetShowPrayerStrip = viewModel::updateWidgetShowPrayerStrip,
+                                    onToggleComparison = viewModel::togglePreferCalculatedPreview,
+                                    onNavigateToMonth = { navigateToTab(ROUTE_MONTH) },
                                     onShowMessage = viewModel::emitMessage
                                 )
                             }

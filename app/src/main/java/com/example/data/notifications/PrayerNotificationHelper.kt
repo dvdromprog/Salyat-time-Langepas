@@ -27,7 +27,8 @@ object PrayerNotificationHelper {
 
     private const val CHANNEL_NAME_PREFIX = "Время молитвы"
     private const val CHANNEL_DESC = "Звуковые напоминания о наступлении времени каждого намаза и восхода"
-    private const val LEGACY_ADHAN_CHANNEL_ID = "prayer_times_adhan_v2"
+    private const val LEGACY_ADHAN_CHANNEL_V2 = "prayer_times_adhan_v2"
+    private const val LEGACY_ADHAN_CHANNEL_V3 = "prayer_times_adhan_v3"
     private const val LEGACY_ALARM_CHANNEL_ID = "prayer_times_alarm_v2"
     private const val CUSTOM_CHANNEL_PREFIX = "prayer_times_custom_"
 
@@ -50,9 +51,6 @@ object PrayerNotificationHelper {
         mode: NotificationSoundMode,
         customSoundPath: String = ""
     ): Uri? = when (mode) {
-        NotificationSoundMode.ADHAN_CHIME -> Uri.parse(
-            "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.safa_adhan_chime}"
-        )
         NotificationSoundMode.SYSTEM_DEFAULT ->
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
         NotificationSoundMode.CUSTOM_FILE -> {
@@ -74,7 +72,7 @@ object PrayerNotificationHelper {
 
     fun ensureChannel(
         context: Context,
-        soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+        soundMode: NotificationSoundMode = NotificationSoundMode.SYSTEM_DEFAULT,
         customSoundPath: String = ""
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -88,7 +86,9 @@ object PrayerNotificationHelper {
                 manager.notificationChannels
                     ?.map { it.id }
                     ?.forEach { existingId ->
-                        val isLegacy = existingId == LEGACY_ADHAN_CHANNEL_ID || existingId == LEGACY_ALARM_CHANNEL_ID
+                        val isLegacy = existingId == LEGACY_ADHAN_CHANNEL_V2 ||
+                            existingId == LEGACY_ADHAN_CHANNEL_V3 ||
+                            existingId == LEGACY_ALARM_CHANNEL_ID
                         val isStaleCustom = existingId.startsWith(CUSTOM_CHANNEL_PREFIX) && existingId != channelId
                         if (isLegacy || isStaleCustom) {
                             manager.deleteNotificationChannel(existingId)
@@ -99,7 +99,7 @@ object PrayerNotificationHelper {
             if (manager.getNotificationChannel(channelId) == null) {
                 val resolvedUri = resolveSoundUri(context, soundMode, customSoundPath)
                 val channelSoundUri = if (soundMode == NotificationSoundMode.CUSTOM_FILE && resolvedUri == null) {
-                    resolveSoundUri(context, NotificationSoundMode.ADHAN_CHIME)
+                    resolveSoundUri(context, NotificationSoundMode.SYSTEM_DEFAULT)
                 } else {
                     resolvedUri
                 }
@@ -155,7 +155,7 @@ object PrayerNotificationHelper {
         locationName: String,
         leadMinutes: Int,
         sourceLabel: String,
-        soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+        soundMode: NotificationSoundMode = NotificationSoundMode.SYSTEM_DEFAULT,
         customSoundPath: String = ""
     ) {
         if (!hasNotificationPermission(context)) return
@@ -186,7 +186,7 @@ object PrayerNotificationHelper {
 
         val resolvedSoundUri = resolveSoundUri(context, soundMode, customSoundPath)
         val soundUri = if (soundMode == NotificationSoundMode.CUSTOM_FILE && resolvedSoundUri == null) {
-            resolveSoundUri(context, NotificationSoundMode.ADHAN_CHIME)
+            resolveSoundUri(context, NotificationSoundMode.SYSTEM_DEFAULT)
         } else {
             resolvedSoundUri
         }

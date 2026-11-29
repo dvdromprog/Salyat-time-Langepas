@@ -7,6 +7,8 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import android.os.SystemClock
+import android.util.TypedValue
+import android.view.View
 import android.widget.RemoteViews
 import com.example.MainActivity
 import com.example.R
@@ -28,14 +30,74 @@ enum class PinWidgetResult {
     UNSUPPORTED
 }
 
+internal data class MainWidgetLayoutSpec(
+    val paddingDp: Int,
+    val showHeaderRow: Boolean,
+    val showSourceBadge: Boolean,
+    val showNextCaption: Boolean,
+    val showBottomStrip: Boolean,
+    val brandSp: Float,
+    val locationSp: Float,
+    val captionSp: Float,
+    val nameSp: Float,
+    val timeSp: Float,
+    val chronoSp: Float,
+    val stripLabelSp: Float,
+    val stripTimeSp: Float
+)
+
 object PrayerWidgetUpdater {
 
     const val ACTION_REFRESH_NEXT_PRAYER = "com.example.widget.ACTION_REFRESH_NEXT_PRAYER"
     const val ACTION_REFRESH_COMPASS = "com.example.widget.ACTION_REFRESH_COMPASS"
+    const val ACTION_REFRESH_MINI_COMPASS = "com.example.widget.ACTION_REFRESH_MINI_COMPASS"
+
+    internal fun computeMainWidgetLayout(
+        minWidthDp: Int,
+        minHeightDp: Int,
+        scalePercent: Int,
+        showStripPref: Boolean
+    ): MainWidgetLayoutSpec {
+        val userScale = scalePercent.coerceIn(70, 135) / 100f
+        val safeW = if (minWidthDp > 0) minWidthDp else 220
+        val safeH = if (minHeightDp > 0) minHeightDp else 64
+
+        // Clamp typography slightly if user shrunk widget bounds on home screen
+        val boxFactor = when {
+            safeW < 140 || safeH < 52 -> 0.80f
+            safeW < 190 || safeH < 70 -> 0.92f
+            else -> 1.0f
+        }
+        val effectiveScale = (userScale * boxFactor).coerceIn(0.65f, 1.38f)
+
+        val showHeaderRow = safeH >= 52
+        val showSourceBadge = safeW >= 185
+        val showNextCaption = safeH >= 74 && safeW >= 145
+        val showBottomStrip = showStripPref && safeH >= 96 && safeW >= 175
+
+        val paddingDp = (9f * effectiveScale).roundToInt().coerceIn(4, 18)
+
+        return MainWidgetLayoutSpec(
+            paddingDp = paddingDp,
+            showHeaderRow = showHeaderRow,
+            showSourceBadge = showSourceBadge,
+            showNextCaption = showNextCaption,
+            showBottomStrip = showBottomStrip,
+            brandSp = (11f * effectiveScale).coerceIn(8.5f, 16f),
+            locationSp = (10.5f * effectiveScale).coerceIn(8.5f, 15f),
+            captionSp = (9.5f * effectiveScale).coerceIn(8f, 14f),
+            nameSp = (16f * effectiveScale).coerceIn(11.5f, 24f),
+            timeSp = (21f * effectiveScale).coerceIn(14f, 32f),
+            chronoSp = (10.5f * effectiveScale).coerceIn(8.5f, 16f),
+            stripLabelSp = (8.5f * effectiveScale).coerceIn(7f, 13f),
+            stripTimeSp = (10f * effectiveScale).coerceIn(8f, 15f)
+        )
+    }
 
     suspend fun updateAllWidgets(context: Context, liveAzimuthDeg: Float? = null) {
         updateNextPrayerWidgets(context)
         updateCompassWidgets(context, liveAzimuthDeg)
+        updateMiniCompassWidgets(context, liveAzimuthDeg)
     }
 
     suspend fun updateNextPrayerWidgets(context: Context) {
@@ -89,10 +151,70 @@ object PrayerWidgetUpdater {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val density = context.resources.displayMetrics.density
+
         ids.forEach { widgetId ->
+            val options = manager.getAppWidgetOptions(widgetId)
+            val minW = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 220)
+            val minH = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 64)
+            val spec = computeMainWidgetLayout(
+                minWidthDp = minW,
+                minHeightDp = minH,
+                scalePercent = settings.widgetScalePercent,
+                showStripPref = settings.widgetShowPrayerStrip
+            )
+
             val views = RemoteViews(context.packageName, R.layout.widget_next_prayer)
             views.setOnClickPendingIntent(R.id.widget_next_prayer_root, openPending)
             views.setOnClickPendingIntent(R.id.widget_refresh_btn, refreshPending)
+
+            val padPx = (spec.paddingDp * density).roundToInt()
+            views.setViewPadding(R.id.widget_next_prayer_root, padPx, padPx, padPx, padPx)
+
+            views.setViewVisibility(
+                R.id.widget_header_row,
+                if (spec.showHeaderRow) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.widget_source_badge,
+                if (spec.showSourceBadge) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.widget_next_caption,
+                if (spec.showNextCaption) View.VISIBLE else View.GONE
+            )
+            views.setViewVisibility(
+                R.id.widget_bottom_strip,
+                if (spec.showBottomStrip) View.VISIBLE else View.GONE
+            )
+
+            views.setTextViewTextSize(R.id.widget_brand_text, TypedValue.COMPLEX_UNIT_SP, spec.brandSp)
+            views.setTextViewTextSize(R.id.widget_location_text, TypedValue.COMPLEX_UNIT_SP, spec.locationSp)
+            views.setTextViewTextSize(R.id.widget_next_caption, TypedValue.COMPLEX_UNIT_SP, spec.captionSp)
+            views.setTextViewTextSize(R.id.widget_next_name, TypedValue.COMPLEX_UNIT_SP, spec.nameSp)
+            views.setTextViewTextSize(R.id.widget_next_time, TypedValue.COMPLEX_UNIT_SP, spec.timeSp)
+            views.setTextViewTextSize(R.id.widget_countdown_chronometer, TypedValue.COMPLEX_UNIT_SP, spec.chronoSp)
+
+            listOf(
+                R.id.widget_lbl_fajr,
+                R.id.widget_lbl_sunrise,
+                R.id.widget_lbl_dhuhr,
+                R.id.widget_lbl_asr,
+                R.id.widget_lbl_maghrib,
+                R.id.widget_lbl_isha
+            ).forEach { id ->
+                views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, spec.stripLabelSp)
+            }
+            listOf(
+                R.id.widget_time_fajr,
+                R.id.widget_time_sunrise,
+                R.id.widget_time_dhuhr,
+                R.id.widget_time_asr,
+                R.id.widget_time_maghrib,
+                R.id.widget_time_isha
+            ).forEach { id ->
+                views.setTextViewTextSize(id, TypedValue.COMPLEX_UNIT_SP, spec.stripTimeSp)
+            }
 
             views.setTextViewText(R.id.widget_location_text, settings.locationName)
             views.setTextViewText(
@@ -103,10 +225,12 @@ object PrayerWidgetUpdater {
                 R.id.widget_next_caption,
                 if (nextInfo.isTomorrow) "Следующая завтра" else "Следующая молитва"
             )
-            views.setTextViewText(
-                R.id.widget_next_name,
+            val displayName = if (spec.showNextCaption) {
                 "${nextInfo.prayerType.russianName} • ${nextInfo.prayerType.arabicName}"
-            )
+            } else {
+                nextInfo.prayerType.russianName
+            }
+            views.setTextViewText(R.id.widget_next_name, displayName)
             views.setTextViewText(R.id.widget_next_time, nextInfo.formattedTime)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -182,12 +306,49 @@ object PrayerWidgetUpdater {
         }
     }
 
+    suspend fun updateMiniCompassWidgets(context: Context, liveAzimuthDeg: Float? = null) {
+        val manager = AppWidgetManager.getInstance(context)
+        val ids = manager.getAppWidgetIds(ComponentName(context, MiniQiblaArrowWidgetProvider::class.java))
+        if (ids.isEmpty()) return
+
+        val store = SettingsDataStore(context)
+        val settings = store.settingsFlow.first()
+        val qibla = PrayerCalculator.calculateQibla(settings.latitude, settings.longitude)
+        val bearingDeg = qibla.bearingDegrees.toFloat()
+        val bitmap = QiblaWidgetRenderer.renderMiniArrowBitmap(
+            qiblaBearingDeg = bearingDeg,
+            phoneAzimuthDeg = liveAzimuthDeg
+        )
+
+        val refreshIntent = Intent(context, MiniQiblaArrowWidgetProvider::class.java).apply {
+            action = ACTION_REFRESH_MINI_COMPASS
+        }
+        val refreshPending = PendingIntent.getBroadcast(
+            context,
+            7301,
+            refreshIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
+        ids.forEach { widgetId ->
+            val views = RemoteViews(context.packageName, R.layout.widget_qibla_arrow_mini)
+            views.setOnClickPendingIntent(R.id.widget_arrow_mini_root, refreshPending)
+            views.setOnClickPendingIntent(R.id.widget_arrow_mini_image, refreshPending)
+            views.setImageViewBitmap(R.id.widget_arrow_mini_image, bitmap)
+            manager.updateAppWidget(widgetId, views)
+        }
+    }
+
     fun requestPinNextPrayerWidget(context: Context): PinWidgetResult {
         return requestPinProvider(context, NextPrayerWidgetProvider::class.java)
     }
 
     fun requestPinCompassWidget(context: Context): PinWidgetResult {
         return requestPinProvider(context, QiblaCompassWidgetProvider::class.java)
+    }
+
+    fun requestPinMiniArrowWidget(context: Context): PinWidgetResult {
+        return requestPinProvider(context, MiniQiblaArrowWidgetProvider::class.java)
     }
 
     private fun requestPinProvider(context: Context, providerClass: Class<*>): PinWidgetResult {

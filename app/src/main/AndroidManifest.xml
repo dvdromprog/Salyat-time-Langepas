@@ -46,7 +46,7 @@
         <receiver
             android:name=".widget.NextPrayerWidgetProvider"
             android:exported="true"
-            android:label="Время намаза (Safa+)">
+            android:label="Время намаза (SAFA)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.example.widget.ACTION_REFRESH_NEXT_PRAYER" />
@@ -59,7 +59,7 @@
         <receiver
             android:name=".widget.QiblaCompassWidgetProvider"
             android:exported="true"
-            android:label="Компас Киблы (Safa+)">
+            android:label="Компас Киблы (SAFA)">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
                 <action android:name="com.example.widget.ACTION_REFRESH_COMPASS" />
@@ -67,6 +67,19 @@
             <meta-data
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_qibla_compass_info" />
+        </receiver>
+
+        <receiver
+            android:name=".widget.MiniQiblaArrowWidgetProvider"
+            android:exported="true"
+            android:label="Стрелка Киблы (мини)">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+                <action android:name="com.example.widget.ACTION_REFRESH_MINI_COMPASS" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_qibla_arrow_mini_info" />
         </receiver>
         <provider
             android:name="androidx.core.content.FileProvider"

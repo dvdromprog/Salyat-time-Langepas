@@ -21,7 +21,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val soundModeName = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_SOUND_MODE)
         val customSoundPath = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_CUSTOM_SOUND_PATH) ?: ""
         val soundMode = NotificationSoundMode.entries.find { it.name == soundModeName }
-            ?: NotificationSoundMode.ADHAN_CHIME
+            ?: NotificationSoundMode.SYSTEM_DEFAULT
 
         PrayerNotificationHelper.showPrayerNotification(
             context = context,

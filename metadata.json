@@ -1,5 +1,5 @@
 {
-  "name": "Safa+",
+  "name": "SAFA",
   "description": "Определение времени молитвы, 3D-компас Киблы и загрузка собственных расписаний на месяц.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
