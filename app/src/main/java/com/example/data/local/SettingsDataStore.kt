@@ -9,15 +9,19 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.example.domain.AdhkarPreferences
 import com.example.domain.AsrJuristicMethod
 import com.example.domain.CalculationMethod
 import com.example.domain.HighLatitudeRule
+import com.example.domain.NotificationSettings
+import com.example.domain.NotificationSoundMode
 import com.example.domain.PrayerOffsets
 import com.example.domain.PrayerSettings
 import com.example.domain.PrayerType
 import com.example.domain.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import org.json.JSONObject
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "mihrab_settings")
 
@@ -41,6 +45,24 @@ class SettingsDataStore(private val context: Context) {
         val OFFSET_ISHA = intPreferencesKey("offset_isha")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val PREFER_CALC_PREVIEW = booleanPreferencesKey("prefer_calc_preview")
+
+        // Notifications
+        val NOTIF_ENABLED = booleanPreferencesKey("notif_enabled")
+        val NOTIF_LEAD_MINUTES = intPreferencesKey("notif_lead_minutes")
+        val NOTIF_SOUND_MODE = stringPreferencesKey("notif_sound_mode")
+        val NOTIF_FAJR = booleanPreferencesKey("notif_fajr")
+        val NOTIF_SUNRISE = booleanPreferencesKey("notif_sunrise")
+        val NOTIF_DHUHR = booleanPreferencesKey("notif_dhuhr")
+        val NOTIF_ASR = booleanPreferencesKey("notif_asr")
+        val NOTIF_MAGHRIB = booleanPreferencesKey("notif_maghrib")
+        val NOTIF_ISHA = booleanPreferencesKey("notif_isha")
+
+        // Adhkar
+        val ADHKAR_SHOW_ARABIC = booleanPreferencesKey("adhkar_show_arabic")
+        val ADHKAR_SHOW_TRANSLIT = booleanPreferencesKey("adhkar_show_translit")
+        val ADHKAR_SHOW_TRANSLATION = booleanPreferencesKey("adhkar_show_translation")
+        val ADHKAR_DATE_KEY = stringPreferencesKey("adhkar_date_key")
+        val ADHKAR_COUNTS_JSON = stringPreferencesKey("adhkar_counts_json")
     }
 
     val settingsFlow: Flow<PrayerSettings> = context.settingsDataStore.data.map { prefs ->
@@ -68,10 +90,43 @@ class SettingsDataStore(private val context: Context) {
                 maghrib = prefs[Keys.OFFSET_MAGHRIB] ?: 0,
                 isha = prefs[Keys.OFFSET_ISHA] ?: 0
             ),
+            notifications = NotificationSettings(
+                enabled = prefs[Keys.NOTIF_ENABLED] ?: false,
+                leadMinutes = prefs[Keys.NOTIF_LEAD_MINUTES] ?: 0,
+                soundMode = prefs[Keys.NOTIF_SOUND_MODE]?.let { name ->
+                    NotificationSoundMode.entries.find { it.name == name }
+                } ?: NotificationSoundMode.ADHAN_CHIME,
+                fajrEnabled = prefs[Keys.NOTIF_FAJR] ?: true,
+                sunriseEnabled = prefs[Keys.NOTIF_SUNRISE] ?: true,
+                dhuhrEnabled = prefs[Keys.NOTIF_DHUHR] ?: true,
+                asrEnabled = prefs[Keys.NOTIF_ASR] ?: true,
+                maghribEnabled = prefs[Keys.NOTIF_MAGHRIB] ?: true,
+                ishaEnabled = prefs[Keys.NOTIF_ISHA] ?: true
+            ),
             themeMode = prefs[Keys.THEME_MODE]?.let { name ->
                 ThemeMode.entries.find { it.name == name }
             } ?: ThemeMode.SYSTEM,
             preferCalculatedPreview = prefs[Keys.PREFER_CALC_PREVIEW] ?: false
+        )
+    }
+
+    val adhkarPreferencesFlow: Flow<AdhkarPreferences> = context.settingsDataStore.data.map { prefs ->
+        val rawJson = prefs[Keys.ADHKAR_COUNTS_JSON] ?: "{}"
+        val counts = mutableMapOf<String, Int>()
+        runCatching {
+            val obj = JSONObject(rawJson)
+            val iter = obj.keys()
+            while (iter.hasNext()) {
+                val k = iter.next()
+                counts[k] = obj.optInt(k, 0)
+            }
+        }
+        AdhkarPreferences(
+            showArabic = prefs[Keys.ADHKAR_SHOW_ARABIC] ?: true,
+            showTransliteration = prefs[Keys.ADHKAR_SHOW_TRANSLIT] ?: true,
+            showTranslation = prefs[Keys.ADHKAR_SHOW_TRANSLATION] ?: true,
+            dateKey = prefs[Keys.ADHKAR_DATE_KEY] ?: "",
+            counts = counts
         )
     }
 
@@ -121,6 +176,54 @@ class SettingsDataStore(private val context: Context) {
                 PrayerType.MAGHRIB -> prefs[Keys.OFFSET_MAGHRIB] = clamped
                 PrayerType.ISHA -> prefs[Keys.OFFSET_ISHA] = clamped
             }
+        }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setNotificationLeadMinutes(minutes: Int) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_LEAD_MINUTES] = minutes.coerceIn(0, 30)
+        }
+    }
+
+    suspend fun setNotificationSoundMode(mode: NotificationSoundMode) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_SOUND_MODE] = mode.name
+        }
+    }
+
+    suspend fun setPrayerNotificationEnabled(type: PrayerType, enabled: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            when (type) {
+                PrayerType.FAJR -> prefs[Keys.NOTIF_FAJR] = enabled
+                PrayerType.SUNRISE -> prefs[Keys.NOTIF_SUNRISE] = enabled
+                PrayerType.DHUHR -> prefs[Keys.NOTIF_DHUHR] = enabled
+                PrayerType.ASR -> prefs[Keys.NOTIF_ASR] = enabled
+                PrayerType.MAGHRIB -> prefs[Keys.NOTIF_MAGHRIB] = enabled
+                PrayerType.ISHA -> prefs[Keys.NOTIF_ISHA] = enabled
+            }
+        }
+    }
+
+    suspend fun updateAdhkarDisplay(showArabic: Boolean, showTranslit: Boolean, showTranslation: Boolean) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ADHKAR_SHOW_ARABIC] = showArabic
+            prefs[Keys.ADHKAR_SHOW_TRANSLIT] = showTranslit
+            prefs[Keys.ADHKAR_SHOW_TRANSLATION] = showTranslation
+        }
+    }
+
+    suspend fun updateAdhkarCounts(dateKey: String, counts: Map<String, Int>) {
+        val obj = JSONObject()
+        counts.forEach { (k, v) -> obj.put(k, v) }
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.ADHKAR_DATE_KEY] = dateKey
+            prefs[Keys.ADHKAR_COUNTS_JSON] = obj.toString()
         }
     }
 

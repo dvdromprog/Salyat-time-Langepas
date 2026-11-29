@@ -1,6 +1,9 @@
 package com.example.ui.navigation
 
+import android.content.Intent
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -9,10 +12,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.AutoStories
 import androidx.compose.material.icons.outlined.CalendarMonth
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Schedule
@@ -33,29 +38,42 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.example.data.vk.VkScheduleFetcher
 import com.example.ui.MainViewModel
+import com.example.ui.screens.AdhkarScreen
 import com.example.ui.screens.Compass3DScreen
 import com.example.ui.screens.DayEditDialog
 import com.example.ui.screens.ImportPreviewDialog
 import com.example.ui.screens.MonthScreen
+import com.example.ui.screens.PhotoExtractionProgressDialog
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TodayScreen
+import com.example.ui.screens.VkFoundSchedulesDialog
+import com.example.ui.screens.VkSyncDialog
+import com.example.ui.screens.VkSyncProgressDialog
 import com.example.ui.theme.MihrabTheme
+import java.io.File
 import java.util.Locale
 
 const val ROUTE_TODAY = "today"
 const val ROUTE_MONTH = "month"
+const val ROUTE_ADHKAR = "adhkar"
 const val ROUTE_COMPASS = "compass"
 const val ROUTE_SETTINGS = "settings"
 
@@ -83,6 +101,13 @@ private val appTabs = listOf(
         testTag = "nav_tab_month"
     ),
     NavTab(
+        route = ROUTE_ADHKAR,
+        label = "Азкары",
+        selectedIcon = Icons.Filled.AutoStories,
+        unselectedIcon = Icons.Outlined.AutoStories,
+        testTag = "nav_tab_adhkar"
+    ),
+    NavTab(
         route = ROUTE_COMPASS,
         label = "Компас",
         selectedIcon = Icons.Filled.Explore,
@@ -91,7 +116,7 @@ private val appTabs = listOf(
     ),
     NavTab(
         route = ROUTE_SETTINGS,
-        label = "Настройки",
+        label = "Опции",
         selectedIcon = Icons.Filled.Settings,
         unselectedIcon = Icons.Outlined.Settings,
         testTag = "nav_tab_settings"
@@ -100,12 +125,29 @@ private val appTabs = listOf(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun MihrabApp(viewModel: MainViewModel) {
+fun MihrabApp(
+    viewModel: MainViewModel,
+    requestedRoute: String? = null,
+    onRequestedRouteHandled: () -> Unit = {}
+) {
+    val context = LocalContext.current
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
     val navController = rememberNavController()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: ROUTE_TODAY
+    var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
+    var pendingDraftExportMeta by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
+    var showVkSyncDialog by remember { mutableStateOf(false) }
+
+    fun openUrlInBrowser(rawUrl: String) {
+        val normalized = VkScheduleFetcher.normalizeVkUrl(rawUrl)
+        runCatching {
+            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(normalized)))
+        }.onFailure {
+            viewModel.emitMessage("Не удалось открыть браузер")
+        }
+    }
 
     LaunchedEffect(Unit) {
         viewModel.snackbarEvents.collect { msg ->
@@ -113,10 +155,43 @@ fun MihrabApp(viewModel: MainViewModel) {
         }
     }
 
+    LaunchedEffect(requestedRoute) {
+        if (!requestedRoute.isNullOrBlank()) {
+            val target = when (requestedRoute) {
+                ROUTE_MONTH, ROUTE_ADHKAR, ROUTE_COMPASS, ROUTE_SETTINGS, ROUTE_TODAY -> requestedRoute
+                else -> ROUTE_TODAY
+            }
+            navController.navigate(target) {
+                popUpTo(navController.graph.findStartDestination().id) {
+                    saveState = true
+                }
+                launchSingleTop = true
+                restoreState = true
+            }
+            onRequestedRouteHandled()
+        }
+    }
+
     val openFileLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri ->
         uri?.let { viewModel.importFromUri(it) }
+    }
+
+    val pickPhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        uri?.let { viewModel.importFromPhotoUri(it) }
+    }
+
+    val takePhotoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { success ->
+        val uri = pendingCameraUri
+        pendingCameraUri = null
+        if (success && uri != null) {
+            viewModel.importFromPhotoUri(uri)
+        }
     }
 
     val exportCsvLauncher = rememberLauncherForActivityResult(
@@ -129,6 +204,26 @@ fun MihrabApp(viewModel: MainViewModel) {
         contract = ActivityResultContracts.CreateDocument("application/json")
     ) { uri ->
         uri?.let { viewModel.exportMonthToUri(it, asJson = true) }
+    }
+
+    val exportDraftCsvLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/csv")
+    ) { uri ->
+        val meta = pendingDraftExportMeta
+        pendingDraftExportMeta = null
+        if (uri != null && meta != null) {
+            viewModel.exportPendingDraftToUri(uri, asJson = false, meta.first, meta.second, meta.third)
+        }
+    }
+
+    val exportDraftJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        val meta = pendingDraftExportMeta
+        pendingDraftExportMeta = null
+        if (uri != null && meta != null) {
+            viewModel.exportPendingDraftToUri(uri, asJson = true, meta.first, meta.second, meta.third)
+        }
     }
 
     fun navigateToTab(route: String) {
@@ -149,6 +244,7 @@ fun MihrabApp(viewModel: MainViewModel) {
                 topBar = {
                     val titleText = when (currentRoute) {
                         ROUTE_MONTH -> "Расписание на месяц"
+                        ROUTE_ADHKAR -> "Утренние и вечерние азкары"
                         ROUTE_COMPASS -> "Компас Киблы 3D"
                         ROUTE_SETTINGS -> "Настройки"
                         else -> "Safa+"
@@ -157,6 +253,8 @@ fun MihrabApp(viewModel: MainViewModel) {
                         title = {
                             Text(
                                 text = titleText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                                 style = if (currentRoute == ROUTE_TODAY) {
                                     MaterialTheme.typography.headlineLarge
                                 } else {
@@ -183,7 +281,13 @@ fun MihrabApp(viewModel: MainViewModel) {
                                             contentDescription = tab.label
                                         )
                                     },
-                                    label = { Text(tab.label) },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
                             }
@@ -226,6 +330,8 @@ fun MihrabApp(viewModel: MainViewModel) {
                                 TodayScreen(
                                     state = state,
                                     onToggleComparison = viewModel::togglePreferCalculatedPreview,
+                                    onTogglePrayerNotification = viewModel::togglePrayerNotification,
+                                    onShowMessage = viewModel::emitMessage,
                                     onNavigateToMonth = { navigateToTab(ROUTE_MONTH) },
                                     onNavigateToSettings = { navigateToTab(ROUTE_SETTINGS) }
                                 )
@@ -236,6 +342,25 @@ fun MihrabApp(viewModel: MainViewModel) {
                                     onPreviousMonth = viewModel::previousMonth,
                                     onNextMonth = viewModel::nextMonth,
                                     onJumpToCurrentMonth = viewModel::jumpToCurrentMonth,
+                                    onOpenVkSync = { showVkSyncDialog = true },
+                                    onOpenVkInBrowser = ::openUrlInBrowser,
+                                    onPickPhoto = {
+                                        pickPhotoLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    onTakePhoto = {
+                                        val dir = File(context.cacheDir, "camera_photos").apply { mkdirs() }
+                                        val file = File(dir, "schedule_${System.currentTimeMillis()}.jpg")
+                                        val uri = FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            file
+                                        )
+                                        pendingCameraUri = uri
+                                        takePhotoLauncher.launch(uri)
+                                    },
+                                    onDismissPhotoError = viewModel::dismissPhotoError,
                                     onPickFile = {
                                         openFileLauncher.launch(
                                             arrayOf(
@@ -275,8 +400,20 @@ fun MihrabApp(viewModel: MainViewModel) {
                                     sampleCsvProvider = viewModel::buildSampleCsvForCurrentMonth
                                 )
                             }
+                            composable(ROUTE_ADHKAR) {
+                                AdhkarScreen(
+                                    state = state,
+                                    onToggleDisplay = viewModel::updateAdhkarDisplay,
+                                    onIncrementDhikr = viewModel::incrementDhikrCount,
+                                    onResetDhikr = viewModel::resetDhikrCount,
+                                    onResetPeriod = viewModel::resetAllAdhkarForPeriod
+                                )
+                            }
                             composable(ROUTE_COMPASS) {
-                                Compass3DScreen(state = state)
+                                Compass3DScreen(
+                                    state = state,
+                                    onShowMessage = viewModel::emitMessage
+                                )
                             }
                             composable(ROUTE_SETTINGS) {
                                 SettingsScreen(
@@ -289,6 +426,12 @@ fun MihrabApp(viewModel: MainViewModel) {
                                     onUpdateAsrMethod = viewModel::updateAsrMethod,
                                     onUpdateHighLatRule = viewModel::updateHighLatitudeRule,
                                     onUpdateOffset = viewModel::updateOffset,
+                                    onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
+                                    onSetNotificationLeadMinutes = viewModel::setNotificationLeadMinutes,
+                                    onSetNotificationSoundMode = viewModel::setNotificationSoundMode,
+                                    onPreviewNotificationSound = viewModel::previewNotificationSound,
+                                    onTogglePrayerNotification = viewModel::togglePrayerNotification,
+                                    onSendTestNotification = viewModel::sendTestNotification,
                                     onUpdateTheme = viewModel::updateThemeMode,
                                     onShowMessage = viewModel::emitMessage
                                 )
@@ -298,11 +441,51 @@ fun MihrabApp(viewModel: MainViewModel) {
                 }
             }
 
+            if (state.isExtractingPhoto) {
+                PhotoExtractionProgressDialog()
+            }
+
+            state.vkSyncProgressMessage?.let { progressMsg ->
+                VkSyncProgressDialog(message = progressMsg)
+            }
+
+            if (showVkSyncDialog) {
+                VkSyncDialog(
+                    initialUrl = state.vkTargetUrl,
+                    onDismiss = { showVkSyncDialog = false },
+                    onStartSync = { url ->
+                        showVkSyncDialog = false
+                        viewModel.syncFromVkCommunity(url)
+                    },
+                    onOpenInBrowser = { url ->
+                        openUrlInBrowser(url)
+                    }
+                )
+            }
+
+            if (state.vkFoundSchedules.isNotEmpty()) {
+                VkFoundSchedulesDialog(
+                    items = state.vkFoundSchedules,
+                    onSelect = viewModel::selectVkSchedule,
+                    onDismiss = viewModel::dismissVkFoundSchedules
+                )
+            }
+
             state.pendingImportDraft?.let { draft ->
                 ImportPreviewDialog(
                     draft = draft,
                     onDismiss = viewModel::dismissImportDraft,
-                    onConfirm = viewModel::confirmImportDraft
+                    onConfirm = viewModel::confirmImportDraft,
+                    onExportDraftCsv = { name, year, month ->
+                        pendingDraftExportMeta = Triple(name, year, month)
+                        val fileName = String.format(Locale.US, "namaz_%04d_%02d.csv", year, month)
+                        exportDraftCsvLauncher.launch(fileName)
+                    },
+                    onExportDraftJson = { name, year, month ->
+                        pendingDraftExportMeta = Triple(name, year, month)
+                        val fileName = String.format(Locale.US, "namaz_%04d_%02d.json", year, month)
+                        exportDraftJsonLauncher.launch(fileName)
+                    }
                 )
             }
 

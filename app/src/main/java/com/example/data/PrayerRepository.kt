@@ -7,12 +7,14 @@ import com.example.data.local.CustomMonthEntity
 import com.example.data.local.CustomMonthWithDays
 import com.example.data.local.CustomScheduleDao
 import com.example.data.local.SettingsDataStore
+import com.example.domain.AdhkarPreferences
 import com.example.domain.AsrJuristicMethod
 import com.example.domain.CalculationMethod
 import com.example.domain.CustomDayEntry
 import com.example.domain.DailyPrayerTimes
 import com.example.domain.HighLatitudeRule
 import com.example.domain.MonthlyScheduleParser
+import com.example.domain.NotificationSoundMode
 import com.example.domain.ParsedMonthDraft
 import com.example.domain.PrayerCalculator
 import com.example.domain.PrayerSettings
@@ -24,6 +26,7 @@ import com.example.domain.russianMonthName
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 
 class PrayerRepository(
@@ -32,7 +35,30 @@ class PrayerRepository(
     private val settingsStore: SettingsDataStore
 ) {
     val settingsFlow: Flow<PrayerSettings> = settingsStore.settingsFlow
+    val adhkarPreferencesFlow: Flow<AdhkarPreferences> = settingsStore.adhkarPreferencesFlow
     val allCustomSchedulesFlow: Flow<List<CustomMonthWithDays>> = dao.observeAllSchedules()
+
+    suspend fun getResolvedDay(year: Int, month: Int, day: Int): DailyPrayerTimes {
+        val settings = settingsStore.settingsFlow.first()
+        val calc = PrayerCalculator.calculateDay(year, month, day, settings)
+        if (settings.preferCalculatedPreview) return calc
+        val activeCustom = dao.observeActiveScheduleForMonth(year, month).first() ?: return calc
+        val custom = activeCustom.days.find { it.dayOfMonth == day } ?: return calc
+        return DailyPrayerTimes(
+            year = year,
+            month = month,
+            day = day,
+            fajrMin = custom.fajrMin,
+            sunriseMin = custom.sunriseMin,
+            dhuhrMin = custom.dhuhrMin,
+            asrMin = custom.asrMin,
+            maghribMin = custom.maghribMin,
+            ishaMin = custom.ishaMin,
+            source = ScheduleSource.CUSTOM_MONTHLY,
+            customScheduleId = activeCustom.month.id,
+            customScheduleName = activeCustom.month.name
+        )
+    }
 
     fun observeResolvedMonth(year: Int, month: Int): Flow<Pair<List<DailyPrayerTimes>, CustomMonthWithDays?>> {
         return combine(
@@ -203,6 +229,24 @@ class PrayerRepository(
 
     suspend fun updateOffset(type: PrayerType, minutes: Int) =
         settingsStore.updateOffset(type, minutes)
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) =
+        settingsStore.setNotificationsEnabled(enabled)
+
+    suspend fun setNotificationLeadMinutes(minutes: Int) =
+        settingsStore.setNotificationLeadMinutes(minutes)
+
+    suspend fun setNotificationSoundMode(mode: NotificationSoundMode) =
+        settingsStore.setNotificationSoundMode(mode)
+
+    suspend fun setPrayerNotificationEnabled(type: PrayerType, enabled: Boolean) =
+        settingsStore.setPrayerNotificationEnabled(type, enabled)
+
+    suspend fun updateAdhkarDisplay(showArabic: Boolean, showTranslit: Boolean, showTranslation: Boolean) =
+        settingsStore.updateAdhkarDisplay(showArabic, showTranslit, showTranslation)
+
+    suspend fun updateAdhkarCounts(dateKey: String, counts: Map<String, Int>) =
+        settingsStore.updateAdhkarCounts(dateKey, counts)
 
     suspend fun updateThemeMode(mode: ThemeMode) =
         settingsStore.updateThemeMode(mode)

@@ -344,12 +344,40 @@ object MonthlyScheduleParser {
         return fallback to null
     }
 
+    fun parseStructuredVisionJson(
+        rawJson: String,
+        defaultYear: Int,
+        defaultMonth: Int,
+        defaultName: String
+    ): ParsedMonthDraft {
+        val draft = parseJson(rawJson, defaultYear, defaultMonth, defaultName)
+        return draft.copy(
+            sourceFormat = "PHOTO",
+            errorMessage = draft.errorMessage?.let {
+                "Не удалось распознать таблицу на фото. Убедитесь, что столбцы времени хорошо видны."
+            }
+        )
+    }
+
     fun exportToCsv(days: List<DailyPrayerTimes>): String {
         val sb = StringBuilder()
         sb.appendLine("День;Фаджр;Восход;Зухр;Аср;Магриб;Иша")
         days.sortedBy { it.day }.forEach { d ->
             sb.appendLine(
                 "${d.day};${formatMinutes(d.fajrMin)};${formatMinutes(d.sunriseMin)};" +
+                    "${formatMinutes(d.dhuhrMin)};${formatMinutes(d.asrMin)};" +
+                    "${formatMinutes(d.maghribMin)};${formatMinutes(d.ishaMin)}"
+            )
+        }
+        return sb.toString()
+    }
+
+    fun exportDraftToCsv(days: List<CustomDayEntry>): String {
+        val sb = StringBuilder()
+        sb.appendLine("День;Фаджр;Восход;Зухр;Аср;Магриб;Иша")
+        days.sortedBy { it.dayOfMonth }.forEach { d ->
+            sb.appendLine(
+                "${d.dayOfMonth};${formatMinutes(d.fajrMin)};${formatMinutes(d.sunriseMin)};" +
                     "${formatMinutes(d.dhuhrMin)};${formatMinutes(d.asrMin)};" +
                     "${formatMinutes(d.maghribMin)};${formatMinutes(d.ishaMin)}"
             )
@@ -366,6 +394,29 @@ object MonthlyScheduleParser {
                 arr.put(
                     JSONObject().apply {
                         put("day", d.day)
+                        put("fajr", formatMinutes(d.fajrMin))
+                        put("sunrise", formatMinutes(d.sunriseMin))
+                        put("dhuhr", formatMinutes(d.dhuhrMin))
+                        put("asr", formatMinutes(d.asrMin))
+                        put("maghrib", formatMinutes(d.maghribMin))
+                        put("isha", formatMinutes(d.ishaMin))
+                    }
+                )
+            }
+            put("days", arr)
+        }
+        return root.toString(2)
+    }
+
+    fun exportDraftToJson(name: String, year: Int, month: Int, days: List<CustomDayEntry>): String {
+        val root = JSONObject().apply {
+            put("name", name)
+            put("yearMonth", String.format(Locale.US, "%04d-%02d", year, month))
+            val arr = JSONArray()
+            days.sortedBy { it.dayOfMonth }.forEach { d ->
+                arr.put(
+                    JSONObject().apply {
+                        put("day", d.dayOfMonth)
                         put("fajr", formatMinutes(d.fajrMin))
                         put("sunrise", formatMinutes(d.sunriseMin))
                         put("dhuhr", formatMinutes(d.dhuhrMin))

@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -12,6 +13,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -29,15 +32,21 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddToHomeScreen
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditLocationAlt
+import androidx.compose.material.icons.filled.Explore
 import androidx.compose.material.icons.filled.LocationCity
 import androidx.compose.material.icons.filled.MyLocation
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Remove
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -57,6 +66,7 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -71,19 +81,23 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.data.notifications.PrayerNotificationHelper
 import com.example.domain.AsrJuristicMethod
 import com.example.domain.CalculationMethod
 import com.example.domain.CityPreset
 import com.example.domain.CityPresets
 import com.example.domain.HighLatitudeRule
+import com.example.domain.NotificationSoundMode
 import com.example.domain.PrayerType
 import com.example.domain.ThemeMode
 import com.example.ui.MainUiState
 import com.example.ui.theme.JetBrainsMonoFamily
+import com.example.widget.PinWidgetResult
+import com.example.widget.PrayerWidgetUpdater
 import java.util.Locale
 import java.util.TimeZone
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     state: MainUiState,
@@ -95,12 +109,19 @@ fun SettingsScreen(
     onUpdateAsrMethod: (AsrJuristicMethod) -> Unit,
     onUpdateHighLatRule: (HighLatitudeRule) -> Unit,
     onUpdateOffset: (PrayerType, Int) -> Unit,
+    onSetNotificationsEnabled: (Boolean) -> Unit,
+    onSetNotificationLeadMinutes: (Int) -> Unit,
+    onSetNotificationSoundMode: (NotificationSoundMode) -> Unit,
+    onPreviewNotificationSound: () -> Unit,
+    onTogglePrayerNotification: (PrayerType, Boolean) -> Unit,
+    onSendTestNotification: () -> Unit,
     onUpdateTheme: (ThemeMode) -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val settings = state.settings
+    val notif = settings.notifications
 
     var showCityPicker by remember { mutableStateOf(false) }
     var showManualCoords by remember { mutableStateOf(false) }
@@ -108,7 +129,10 @@ fun SettingsScreen(
     var showHighLatDialog by remember { mutableStateOf(false) }
     var showCustomAnglesDialog by remember { mutableStateOf(false) }
     var showFormatGuide by remember { mutableStateOf(false) }
+    var showWidgetManualHint by remember { mutableStateOf<String?>(null) }
     var permissionDeniedNote by remember { mutableStateOf(false) }
+    var notifDeniedNote by remember { mutableStateOf(false) }
+    var pendingNotificationAction by remember { mutableStateOf<(() -> Unit)?>(null) }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -119,6 +143,24 @@ fun SettingsScreen(
         } else {
             permissionDeniedNote = true
             onShowMessage("Доступ к геолокации отклонён. Выберите город из списка или введите координаты.")
+        }
+    }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val action = pendingNotificationAction
+        pendingNotificationAction = null
+        if (granted) {
+            notifDeniedNote = false
+            if (action != null) {
+                action()
+            } else {
+                onSetNotificationsEnabled(true)
+            }
+        } else {
+            notifDeniedNote = true
+            onShowMessage("Разрешение на уведомления отклонено. Включите его в системных настройках.")
         }
     }
 
@@ -220,7 +262,272 @@ fun SettingsScreen(
                 }
             }
 
-            // 2. Calculation Method Section
+            // 2. Notifications Section
+            item(key = "notifications_section") {
+                SettingsSectionCard(
+                    title = "Уведомления о времени молитв",
+                    icon = Icons.Filled.NotificationsActive
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "Напоминания для каждого времени",
+                                style = MaterialTheme.typography.bodyLarge
+                            )
+                            Text(
+                                text = "Учитывает активное своё расписание на месяц и астрорасчёт",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = notif.enabled,
+                            onCheckedChange = { checked ->
+                                if (checked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !PrayerNotificationHelper.hasNotificationPermission(context)
+                                ) {
+                                    pendingNotificationAction = { onSetNotificationsEnabled(true) }
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notifDeniedNote = false
+                                    onSetNotificationsEnabled(checked)
+                                }
+                            },
+                            modifier = Modifier.testTag("settings_notifications_master_switch")
+                        )
+                    }
+
+                    if (notifDeniedNote) {
+                        Text(
+                            text = "Разрешение на уведомления не выдано в системе.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    HorizontalDivider()
+
+                    Text(
+                        text = "Когда напоминать",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val leadOptions = listOf(0 to "Вовремя", 5 to "За 5 мин", 10 to "За 10 мин", 15 to "За 15 мин")
+                        leadOptions.forEach { (minutes, label) ->
+                            FilterChip(
+                                selected = notif.leadMinutes == minutes,
+                                onClick = { onSetNotificationLeadMinutes(minutes) },
+                                label = { Text(label) },
+                                modifier = Modifier.testTag("notif_lead_$minutes")
+                            )
+                        }
+                    }
+
+                    HorizontalDivider()
+
+                    Text(
+                        text = "Уведомления по временам",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        PrayerType.entries.forEachIndexed { index, type ->
+                            val enabled = notif.isPrayerEnabled(type)
+                            val toggleAction: (Boolean) -> Unit = { newChecked ->
+                                if (newChecked && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !PrayerNotificationHelper.hasNotificationPermission(context)
+                                ) {
+                                    pendingNotificationAction = { onTogglePrayerNotification(type, true) }
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    notifDeniedNote = false
+                                    onTogglePrayerNotification(type, newChecked)
+                                }
+                            }
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clickable { toggleAction(!enabled) }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                ) {
+                                    Text(
+                                        text = type.russianName,
+                                        style = MaterialTheme.typography.bodyLarge
+                                    )
+                                    Text(
+                                        text = when {
+                                            !enabled -> "Выключено"
+                                            !notif.enabled -> "Включено (общие уведомления на паузе)"
+                                            else -> "Включено"
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = enabled,
+                                    onCheckedChange = toggleAction,
+                                    modifier = Modifier.testTag("notif_switch_${type.name.lowercase()}")
+                                )
+                            }
+                            if (index < PrayerType.entries.lastIndex) {
+                                HorizontalDivider(thickness = 0.5.dp)
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = "Звуковое сопровождение",
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        NotificationSoundMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = notif.soundMode == mode,
+                                onClick = { onSetNotificationSoundMode(mode) },
+                                label = { Text(mode.displayName) },
+                                leadingIcon = if (notif.soundMode == mode) {
+                                    {
+                                        Icon(
+                                            imageVector = Icons.Filled.Check,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                } else null,
+                                modifier = Modifier.testTag("notif_sound_${mode.name.lowercase()}")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onPreviewNotificationSound,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("settings_preview_sound_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.VolumeUp,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Звук")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !PrayerNotificationHelper.hasNotificationPermission(context)
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onSendTestNotification()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1.4f)
+                                .testTag("settings_test_notification_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.NotificationsActive,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Тест уведомления")
+                        }
+                    }
+                }
+            }
+
+            // 2b. Home Screen Widgets Section
+            item(key = "widgets_section") {
+                SettingsSectionCard(
+                    title = "Виджеты на рабочий стол",
+                    icon = Icons.Filled.Widgets
+                ) {
+                    Text(
+                        text = "Добавьте на главный экран телефона виджет ближайшего времени намаза и отдельный виджет компаса Киблы.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = {
+                                val res = PrayerWidgetUpdater.requestPinNextPrayerWidget(context)
+                                if (res == PinWidgetResult.LAUNCHED) {
+                                    onShowMessage("Запрос на добавление виджета времени отправлен")
+                                } else {
+                                    showWidgetManualHint = "Время намаза (Safa+)"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pin_next_prayer_widget_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Schedule,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Время молитвы")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val res = PrayerWidgetUpdater.requestPinCompassWidget(context)
+                                if (res == PinWidgetResult.LAUNCHED) {
+                                    onShowMessage("Запрос на добавление виджета компаса отправлен")
+                                } else {
+                                    showWidgetManualHint = "Компас Киблы (Safa+)"
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("pin_compass_widget_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Explore,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Компас Киблы")
+                        }
+                    }
+                }
+            }
+
+            // 3. Calculation Method Section
             item(key = "calc_section") {
                 SettingsSectionCard(
                     title = "Параметры расчёта",
@@ -553,6 +860,28 @@ fun SettingsScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showFormatGuide = false }) { Text("Закрыть") }
+            }
+        )
+    }
+
+    showWidgetManualHint?.let { widgetName ->
+        AlertDialog(
+            onDismissRequest = { showWidgetManualHint = null },
+            icon = { Icon(Icons.Filled.AddToHomeScreen, contentDescription = null) },
+            title = { Text("Добавление виджета") },
+            text = {
+                Text(
+                    "Ваш лаунчер не поддерживает автоматическое закрепление виджета «$widgetName».\n\n" +
+                        "Чтобы добавить его вручную:\n" +
+                        "1. Нажмите и удерживайте пустое место на рабочем столе.\n" +
+                        "2. Откройте раздел «Виджеты».\n" +
+                        "3. Найдите Safa+ и перетащите виджет «$widgetName» на экран."
+                )
+            },
+            confirmButton = {
+                Button(onClick = { showWidgetManualHint = null }) {
+                    Text("Понятно")
+                }
             }
         )
     }

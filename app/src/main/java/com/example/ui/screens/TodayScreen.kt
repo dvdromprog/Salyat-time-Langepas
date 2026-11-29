@@ -1,5 +1,9 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -32,23 +36,31 @@ import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NightsStay
+import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WbTwilight
+import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -57,6 +69,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +77,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.data.notifications.PrayerNotificationHelper
 import com.example.domain.DailyPrayerTimes
 import com.example.domain.PrayerType
 import com.example.domain.ScheduleSource
@@ -73,15 +87,34 @@ import com.example.ui.theme.HeroOverlayBottom
 import com.example.ui.theme.HeroOverlayTop
 import com.example.ui.theme.JetBrainsMonoFamily
 import com.example.ui.theme.WarmGoldAccent
+import com.example.widget.PinWidgetResult
+import com.example.widget.PrayerWidgetUpdater
 
 @Composable
 fun TodayScreen(
     state: MainUiState,
     onToggleComparison: (Boolean) -> Unit,
+    onTogglePrayerNotification: (PrayerType, Boolean) -> Unit,
+    onShowMessage: (String) -> Unit,
     onNavigateToMonth: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
+    var pendingNotificationPrayer by remember { mutableStateOf<PrayerType?>(null) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        val target = pendingNotificationPrayer
+        pendingNotificationPrayer = null
+        if (granted && target != null) {
+            onTogglePrayerNotification(target, true)
+        } else if (!granted) {
+            onShowMessage("Разрешите уведомления в настройках системы, чтобы получать напоминания")
+        }
+    }
+
     val today = state.today
     val times = today.todayTimes
     val calculated = today.calculatedComparison
@@ -142,13 +175,31 @@ fun TodayScreen(
                         null
                     }
 
+                    val isNotificationActive = state.settings.notifications.enabled &&
+                        state.settings.notifications.isPrayerEnabled(prayerType)
+
                     PrayerTimeRowCard(
                         prayerType = prayerType,
                         formattedTime = formatMinutes(timeMin),
                         isNextPrayer = isNext,
                         isCustomSource = times.source == ScheduleSource.CUSTOM_MONTHLY,
                         deltaMinutesVsCalc = deltaMin,
-                        remainingLabel = if (isNext) "Через ${nextPrayer?.countdownText}" else null
+                        remainingLabel = if (isNext) "Через ${nextPrayer?.countdownText}" else null,
+                        isNotificationEnabled = isNotificationActive,
+                        onToggleNotification = {
+                            if (isNotificationActive) {
+                                onTogglePrayerNotification(prayerType, false)
+                            } else {
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !PrayerNotificationHelper.hasNotificationPermission(context)
+                                ) {
+                                    pendingNotificationPrayer = prayerType
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                } else {
+                                    onTogglePrayerNotification(prayerType, true)
+                                }
+                            }
+                        }
                     )
                 }
             }
@@ -156,6 +207,30 @@ fun TodayScreen(
             if (!today.hasCustomForCurrentMonth) {
                 item(key = "upload_prompt") {
                     UploadMonthlyCalloutCard(onClick = onNavigateToMonth)
+                }
+            }
+
+            item(key = "pin_prayer_widget") {
+                OutlinedButton(
+                    onClick = {
+                        val res = PrayerWidgetUpdater.requestPinNextPrayerWidget(context)
+                        if (res == PinWidgetResult.LAUNCHED) {
+                            onShowMessage("Запрос на добавление виджета времени отправлен")
+                        } else {
+                            onShowMessage("Удерживайте пустое место на экране и выберите виджет Safa+")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("today_pin_widget_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Widgets,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Добавить виджет времени молитвы на экран")
                 }
             }
 
@@ -426,7 +501,9 @@ private fun PrayerTimeRowCard(
     isNextPrayer: Boolean,
     isCustomSource: Boolean,
     deltaMinutesVsCalc: Int?,
-    remainingLabel: String?
+    remainingLabel: String?,
+    isNotificationEnabled: Boolean,
+    onToggleNotification: () -> Unit
 ) {
     val containerColor = if (isNextPrayer) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
@@ -450,7 +527,7 @@ private fun PrayerTimeRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -529,23 +606,51 @@ private fun PrayerTimeRowCard(
                 }
             }
 
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = formattedTime,
-                    fontFamily = JetBrainsMonoFamily,
-                    fontWeight = if (isNextPrayer) FontWeight.Bold else FontWeight.SemiBold,
-                    fontSize = 21.sp,
-                    color = if (isNextPrayer) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.onSurface
-                    }
-                )
-                if (isCustomSource) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Column(horizontalAlignment = Alignment.End) {
                     Text(
-                        text = "своё",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.secondary
+                        text = formattedTime,
+                        fontFamily = JetBrainsMonoFamily,
+                        fontWeight = if (isNextPrayer) FontWeight.Bold else FontWeight.SemiBold,
+                        fontSize = 21.sp,
+                        color = if (isNextPrayer) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        }
+                    )
+                    if (isCustomSource) {
+                        Text(
+                            text = "своё",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onToggleNotification,
+                    modifier = Modifier.testTag("prayer_bell_${prayerType.name.lowercase()}")
+                ) {
+                    Icon(
+                        imageVector = if (isNotificationEnabled) {
+                            Icons.Filled.NotificationsActive
+                        } else {
+                            Icons.Outlined.NotificationsOff
+                        },
+                        contentDescription = if (isNotificationEnabled) {
+                            "Отключить уведомление для ${prayerType.russianName}"
+                        } else {
+                            "Включить уведомление для ${prayerType.russianName}"
+                        },
+                        tint = if (isNotificationEnabled) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        }
                     )
                 }
             }

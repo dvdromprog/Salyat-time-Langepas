@@ -111,6 +111,54 @@ data class PrayerOffsets(
     }
 }
 
+enum class NotificationSoundMode(
+    val displayName: String,
+    val channelId: String
+) {
+    ADHAN_CHIME("Мелодия Азана", "prayer_times_adhan_v2"),
+    SYSTEM_DEFAULT("Системный звук", "prayer_times_system_v2"),
+    ALARM_TONE("Будильник", "prayer_times_alarm_v2"),
+    SILENT("Без звука", "prayer_times_silent_v2")
+}
+
+data class NotificationSettings(
+    val enabled: Boolean = false,
+    val leadMinutes: Int = 0, // 0, 5, 10, 15
+    val soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+    val fajrEnabled: Boolean = true,
+    val sunriseEnabled: Boolean = true,
+    val dhuhrEnabled: Boolean = true,
+    val asrEnabled: Boolean = true,
+    val maghribEnabled: Boolean = true,
+    val ishaEnabled: Boolean = true
+) {
+    fun isPrayerEnabled(type: PrayerType): Boolean = when (type) {
+        PrayerType.FAJR -> fajrEnabled
+        PrayerType.SUNRISE -> sunriseEnabled
+        PrayerType.DHUHR -> dhuhrEnabled
+        PrayerType.ASR -> asrEnabled
+        PrayerType.MAGHRIB -> maghribEnabled
+        PrayerType.ISHA -> ishaEnabled
+    }
+
+    fun withPrayerEnabled(type: PrayerType, enabled: Boolean): NotificationSettings = when (type) {
+        PrayerType.FAJR -> copy(fajrEnabled = enabled)
+        PrayerType.SUNRISE -> copy(sunriseEnabled = enabled)
+        PrayerType.DHUHR -> copy(dhuhrEnabled = enabled)
+        PrayerType.ASR -> copy(asrEnabled = enabled)
+        PrayerType.MAGHRIB -> copy(maghribEnabled = enabled)
+        PrayerType.ISHA -> copy(ishaEnabled = enabled)
+    }
+}
+
+data class AdhkarPreferences(
+    val showArabic: Boolean = true,
+    val showTransliteration: Boolean = true,
+    val showTranslation: Boolean = true,
+    val dateKey: String = "",
+    val counts: Map<String, Int> = emptyMap()
+)
+
 data class PrayerSettings(
     val locationName: String = "Москва",
     val latitude: Double = 55.7558,
@@ -122,6 +170,7 @@ data class PrayerSettings(
     val asrMethod: AsrJuristicMethod = AsrJuristicMethod.HANAFI,
     val highLatitudeRule: HighLatitudeRule = HighLatitudeRule.ANGLE_BASED,
     val offsets: PrayerOffsets = PrayerOffsets(),
+    val notifications: NotificationSettings = NotificationSettings(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val preferCalculatedPreview: Boolean = false
 )
@@ -143,6 +192,7 @@ object CityPresets {
         CityPreset("Уфа", "Россия", 54.7388, 55.9721, "Asia/Yekaterinburg"),
         CityPreset("Санкт-Петербург", "Россия", 59.9311, 30.3609, "Europe/Moscow"),
         CityPreset("Екатеринбург", "Россия", 56.8389, 60.6057, "Asia/Yekaterinburg"),
+        CityPreset("Лангепас", "Россия", 61.2533, 75.1742, "Asia/Yekaterinburg"),
         CityPreset("Новосибирск", "Россия", 55.0084, 82.9357, "Asia/Novosibirsk"),
         CityPreset("Ташкент", "Узбекистан", 41.2995, 69.2401, "Asia/Tashkent"),
         CityPreset("Алматы", "Казахстан", 43.2220, 76.8512, "Asia/Almaty"),

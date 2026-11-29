@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Safa+</string>
+    <string name="widget_next_prayer_description">Ближайшее время намаза, таймер и расписание на день</string>
+    <string name="widget_compass_description">Компас Киблы с азимутом и расстоянием до Мекки</string>
 </resources>

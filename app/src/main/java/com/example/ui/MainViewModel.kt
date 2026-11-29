@@ -6,9 +6,21 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.LocationHelper
 import com.example.data.PrayerRepository
+import com.example.data.ai.FirebasePhotoScheduleExtractor
+import com.example.data.ai.PhotoExtractionResult
+import com.example.data.ai.PhotoScheduleExtractor
+import com.example.data.ai.VkPhotoInspectionResult
 import com.example.data.local.AppDatabase
 import com.example.data.local.CustomMonthWithDays
 import com.example.data.local.SettingsDataStore
+import com.example.data.notifications.PrayerAlarmScheduler
+import com.example.data.notifications.PrayerNotificationHelper
+import com.example.data.vk.DEFAULT_VK_MOSQUE_URL
+import com.example.data.vk.VkFetchResult
+import com.example.data.vk.VkScheduleFetcher
+import com.example.domain.AdhkarCatalog
+import com.example.domain.AdhkarPeriod
+import com.example.domain.AdhkarPreferences
 import com.example.domain.AsrJuristicMethod
 import com.example.domain.CalculationMethod
 import com.example.domain.CityPreset
@@ -16,10 +28,14 @@ import com.example.domain.CustomDayEntry
 import com.example.domain.DailyPrayerTimes
 import com.example.domain.HighLatitudeRule
 import com.example.domain.MonthlyScheduleParser
+import com.example.domain.NotificationSoundMode
+import com.example.domain.ParsedMonthDraft
 import com.example.domain.PrayerCalculator
 import com.example.domain.PrayerSettings
 import com.example.domain.PrayerType
+import com.example.domain.ScheduleSource
 import com.example.domain.ThemeMode
+import com.example.widget.PrayerWidgetUpdater
 import com.example.domain.daysInMonth
 import com.example.domain.formatMinutes
 import com.example.domain.russianMonthGenitive
@@ -47,6 +63,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val database = AppDatabase.getInstance(application)
     private val settingsStore = SettingsDataStore(application)
     private val repository = PrayerRepository(application, database.customScheduleDao(), settingsStore)
+    private val photoExtractor: PhotoScheduleExtractor = FirebasePhotoScheduleExtractor(application)
 
     private val _snackbarEvents = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val snackbarEvents: SharedFlow<String> = _snackbarEvents.asSharedFlow()
@@ -59,6 +76,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val pendingImportDraft = MutableStateFlow<com.example.domain.ParsedMonthDraft?>(null)
     private val editingDay = MutableStateFlow<DailyPrayerTimes?>(null)
     private val isDetectingLocation = MutableStateFlow(false)
+    private val photoUiStatus = MutableStateFlow<Pair<Boolean, String?>>(false to null)
+    private val vkSyncState = MutableStateFlow(Triple<String?, List<VkRecognizedSchedule>, String>(null, emptyList(), DEFAULT_VK_MOSQUE_URL))
+
+    init {
+        viewModelScope.launch {
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
+        }
+    }
 
     private val tickerFlow = flow {
         while (true) {
@@ -87,7 +113,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         repository.allCustomSchedulesFlow,
         pendingImportDraft,
         editingDay,
-        isDetectingLocation
+        isDetectingLocation,
+        repository.adhkarPreferencesFlow,
+        photoUiStatus,
+        vkSyncState
     ) { values ->
         val settings = values[0] as PrayerSettings
         val nowMillis = values[1] as Long
@@ -102,6 +131,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val draft = values[6] as com.example.domain.ParsedMonthDraft?
         val dayEdit = values[7] as DailyPrayerTimes?
         val detectingLoc = values[8] as Boolean
+        val rawAdhkarPrefs = values[9] as AdhkarPreferences
+        @Suppress("UNCHECKED_CAST")
+        val photoStatus = values[10] as Pair<Boolean, String?>
+        @Suppress("UNCHECKED_CAST")
+        val vkStatus = values[11] as Triple<String?, List<VkRecognizedSchedule>, String>
 
         val tz = TimeZone.getTimeZone(settings.timeZoneId)
         val nowCal = Calendar.getInstance(tz).apply { timeInMillis = nowMillis }
@@ -111,6 +145,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val curSecOfDay = nowCal.get(Calendar.HOUR_OF_DAY) * 3600L +
             nowCal.get(Calendar.MINUTE) * 60L +
             nowCal.get(Calendar.SECOND)
+
+        val todayDateKey = String.format(Locale.US, "%04d-%02d-%02d", curYear, curMonth, curDay)
+        val normalizedAdhkarPrefs = if (rawAdhkarPrefs.dateKey == todayDateKey) {
+            rawAdhkarPrefs
+        } else {
+            rawAdhkarPrefs.copy(dateKey = todayDateKey, counts = emptyMap())
+        }
 
         val currentMonthDays = currentMonthPair.first
         val currentMonthActiveCustom = currentMonthPair.second
@@ -160,9 +201,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 schedulesForSelectedMonth = schedulesForSelected,
                 allSavedSchedules = allSchedules
             ),
+            adhkarPrefs = normalizedAdhkarPrefs,
+            todayDateKey = todayDateKey,
             pendingImportDraft = draft,
             editingDay = dayEdit,
-            isDetectingLocation = detectingLoc
+            isDetectingLocation = detectingLoc,
+            isExtractingPhoto = photoStatus.first,
+            photoExtractionError = photoStatus.second,
+            vkSyncProgressMessage = vkStatus.first,
+            vkFoundSchedules = vkStatus.second,
+            vkTargetUrl = vkStatus.third
         )
     }.stateIn(
         scope = viewModelScope,
@@ -296,11 +344,166 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun importFromPhotoUri(uri: Uri) {
+        if (photoUiStatus.value.first) return
+        val (y, m) = selectedYearMonth.value
+        val defaultTitle = "По фото (${russianMonthName(m)} $y)"
+        viewModelScope.launch {
+            photoUiStatus.value = true to null
+            when (val result = photoExtractor.extractSchedule(uri, y, m, defaultTitle)) {
+                is PhotoExtractionResult.Success -> {
+                    photoUiStatus.value = false to null
+                    pendingImportDraft.value = result.draft
+                    _snackbarEvents.tryEmit(
+                        "Распознано ${result.draft.days.size} дн. Проверьте или сохраните в CSV/JSON"
+                    )
+                }
+                is PhotoExtractionResult.Error -> {
+                    photoUiStatus.value = false to result.message
+                    _snackbarEvents.tryEmit(result.message)
+                }
+            }
+        }
+    }
+
+    fun dismissPhotoError() {
+        photoUiStatus.value = photoUiStatus.value.first to null
+    }
+
+    fun syncFromVkCommunity(communityUrl: String = DEFAULT_VK_MOSQUE_URL) {
+        if (photoUiStatus.value.first || vkSyncState.value.first != null) return
+        val normalizedUrl = VkScheduleFetcher.normalizeVkUrl(communityUrl)
+        val (y, m) = selectedYearMonth.value
+        val defaultTitle = "Мечеть ВК (${russianMonthName(m)} $y)"
+
+        viewModelScope.launch {
+            photoUiStatus.value = false to null
+            vkSyncState.value = Triple("Загружаем посты $normalizedUrl…", emptyList(), normalizedUrl)
+
+            when (val fetchResult = VkScheduleFetcher.fetchWallPhotoCandidates(normalizedUrl)) {
+                is VkFetchResult.Error -> {
+                    vkSyncState.value = Triple(null, emptyList(), fetchResult.normalizedUrl)
+                    photoUiStatus.value = false to fetchResult.message
+                    _snackbarEvents.tryEmit(fetchResult.message)
+                }
+                is VkFetchResult.Success -> {
+                    val candidates = fetchResult.candidates.take(8)
+                    val foundSchedules = mutableListOf<VkRecognizedSchedule>()
+                    var skippedNonSchedule = 0
+                    var inspectedCount = 0
+                    var lastInspectionError: String? = null
+
+                    for ((idx, candidate) in candidates.withIndex()) {
+                        vkSyncState.value = Triple(
+                            "Проверяем фото ${idx + 1} из ${candidates.size} (отбираем только расписание молитв)…",
+                            emptyList(),
+                            fetchResult.normalizedUrl
+                        )
+                        val bitmap = VkScheduleFetcher.downloadCandidateBitmap(candidate.imageUrl)
+                        if (bitmap == null) {
+                            skippedNonSchedule++
+                            continue
+                        }
+                        inspectedCount++
+                        when (
+                            val inspection = photoExtractor.inspectAndExtractVkPhoto(
+                                bitmap = bitmap,
+                                defaultYear = y,
+                                defaultMonth = m,
+                                defaultName = defaultTitle
+                            )
+                        ) {
+                            is VkPhotoInspectionResult.ScheduleFound -> {
+                                foundSchedules.add(VkRecognizedSchedule(candidate, inspection.draft))
+                                // Keep scanning a few more only if we want other months, max 3 found schedules
+                                if (foundSchedules.size >= 3) break
+                            }
+                            is VkPhotoInspectionResult.NotPrayerSchedule -> {
+                                skippedNonSchedule++
+                            }
+                            is VkPhotoInspectionResult.Error -> {
+                                lastInspectionError = inspection.message
+                            }
+                        }
+                    }
+
+                    vkSyncState.value = Triple(null, emptyList(), fetchResult.normalizedUrl)
+
+                    when {
+                        foundSchedules.size == 1 -> {
+                            val item = foundSchedules.first()
+                            pendingImportDraft.value = item.draft
+                            val filterNote = if (skippedNonSchedule > 0) {
+                                " (отфильтровано других фото: $skippedNonSchedule)"
+                            } else ""
+                            _snackbarEvents.tryEmit(
+                                "Найдено расписание из ВК: ${item.draft.days.size} дн.$filterNote"
+                            )
+                        }
+                        foundSchedules.size > 1 -> {
+                            vkSyncState.value = Triple(null, foundSchedules, fetchResult.normalizedUrl)
+                            _snackbarEvents.tryEmit(
+                                "Найдено расписаний по фото из ВК: ${foundSchedules.size}"
+                            )
+                        }
+                        lastInspectionError != null && inspectedCount > 0 && skippedNonSchedule == 0 -> {
+                            photoUiStatus.value = false to lastInspectionError
+                            _snackbarEvents.tryEmit(lastInspectionError)
+                        }
+                        else -> {
+                            val msg = "В последних постах $normalizedUrl не найдено фото с расписанием молитв (проверено фото: $inspectedCount, пропущено без расписания: $skippedNonSchedule)."
+                            photoUiStatus.value = false to msg
+                            _snackbarEvents.tryEmit(msg)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectVkSchedule(item: VkRecognizedSchedule) {
+        vkSyncState.value = vkSyncState.value.copy(second = emptyList())
+        pendingImportDraft.value = item.draft
+    }
+
+    fun dismissVkFoundSchedules() {
+        vkSyncState.value = vkSyncState.value.copy(second = emptyList())
+    }
+
+    fun exportPendingDraftToUri(
+        uri: Uri,
+        asJson: Boolean,
+        customName: String,
+        targetYear: Int,
+        targetMonth: Int
+    ) {
+        val draft = pendingImportDraft.value ?: return
+        val cleanName = customName.ifBlank { draft.suggestedName }
+        val content = if (asJson) {
+            MonthlyScheduleParser.exportDraftToJson(cleanName, targetYear, targetMonth, draft.days)
+        } else {
+            MonthlyScheduleParser.exportDraftToCsv(draft.days)
+        }
+        viewModelScope.launch {
+            repository.writeTextToUri(uri, content)
+                .onSuccess {
+                    _snackbarEvents.tryEmit(
+                        if (asJson) "JSON-файл из фото сохранён" else "CSV-файл из фото сохранён"
+                    )
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Ошибка сохранения файла")
+                }
+        }
+    }
+
     fun confirmImportDraft(customName: String, targetYear: Int, targetMonth: Int) {
         val draft = pendingImportDraft.value ?: return
         viewModelScope.launch {
             repository.setPreferCalculatedPreview(false)
             repository.saveParsedMonth(draft, customName, targetYear, targetMonth)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             pendingImportDraft.value = null
             selectedYearMonth.value = targetYear to targetMonth
             _snackbarEvents.tryEmit("Загружено расписание: $customName (${draft.days.size} дн.)")
@@ -317,6 +520,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.setPreferCalculatedPreview(false)
             repository.createEditableCopyFromCalculation(y, m, settings, title)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             _snackbarEvents.tryEmit("Создано редактируемое расписание на ${russianMonthName(m)} $y")
         }
     }
@@ -344,6 +549,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
             repository.setPreferCalculatedPreview(false)
             repository.updateDayInSchedule(scheduleId, updated)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             editingDay.value = null
             _snackbarEvents.tryEmit("Время на ${updated.dayOfMonth} число обновлено")
         }
@@ -352,6 +559,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun activateSchedule(schedule: CustomMonthWithDays) {
         viewModelScope.launch {
             repository.activateSchedule(schedule.month.id, schedule.month.year, schedule.month.month)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             selectedYearMonth.value = schedule.month.year to schedule.month.month
             _snackbarEvents.tryEmit("Активировано: ${schedule.month.name}")
         }
@@ -361,6 +570,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val (y, m) = selectedYearMonth.value
         viewModelScope.launch {
             repository.deactivateMonth(y, m)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             _snackbarEvents.tryEmit("Включён астрономический расчёт на ${russianMonthName(m)} $y")
         }
     }
@@ -375,6 +586,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteSchedule(scheduleId: Long) {
         viewModelScope.launch {
             repository.deleteSchedule(scheduleId)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             _snackbarEvents.tryEmit("Расписание удалено")
         }
     }
@@ -408,6 +621,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun togglePreferCalculatedPreview(preferCalc: Boolean) {
         viewModelScope.launch {
             repository.setPreferCalculatedPreview(preferCalc)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
         }
     }
 
@@ -419,6 +634,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             isDetectingLocation.value = false
             result.onSuccess { loc ->
                 repository.updateLocation(loc.name, loc.latitude, loc.longitude, loc.timeZoneId)
+                PrayerAlarmScheduler.rescheduleAll(getApplication())
+                PrayerWidgetUpdater.updateAllWidgets(getApplication())
                 _snackbarEvents.tryEmit("Определено: ${loc.name}")
             }.onFailure { err ->
                 _snackbarEvents.tryEmit(err.localizedMessage ?: "Не удалось определить местоположение")
@@ -429,6 +646,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun selectCityPreset(city: CityPreset) {
         viewModelScope.launch {
             repository.updateLocation(city.name, city.latitude, city.longitude, city.timeZoneId)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             _snackbarEvents.tryEmit("Выбран город: ${city.name}")
         }
     }
@@ -441,28 +660,184 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 lon = lon.coerceIn(-180.0, 180.0),
                 timeZoneId = tzId
             )
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
             _snackbarEvents.tryEmit("Координаты обновлены")
         }
     }
 
     fun updateCalculationMethod(method: CalculationMethod) {
-        viewModelScope.launch { repository.updateCalculationMethod(method) }
+        viewModelScope.launch {
+            repository.updateCalculationMethod(method)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
+        }
     }
 
     fun updateCustomAngles(fajrAngle: Double, ishaAngle: Double) {
-        viewModelScope.launch { repository.updateCustomAngles(fajrAngle, ishaAngle) }
+        viewModelScope.launch {
+            repository.updateCustomAngles(fajrAngle, ishaAngle)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
+        }
     }
 
     fun updateAsrMethod(method: AsrJuristicMethod) {
-        viewModelScope.launch { repository.updateAsrMethod(method) }
+        viewModelScope.launch {
+            repository.updateAsrMethod(method)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
+        }
     }
 
     fun updateHighLatitudeRule(rule: HighLatitudeRule) {
-        viewModelScope.launch { repository.updateHighLatitudeRule(rule) }
+        viewModelScope.launch {
+            repository.updateHighLatitudeRule(rule)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
+        }
     }
 
     fun updateOffset(type: PrayerType, minutes: Int) {
-        viewModelScope.launch { repository.updateOffset(type, minutes) }
+        viewModelScope.launch {
+            repository.updateOffset(type, minutes)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            PrayerWidgetUpdater.updateAllWidgets(getApplication())
+        }
+    }
+
+    // Notifications
+    fun setNotificationsEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            repository.setNotificationsEnabled(enabled)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            _snackbarEvents.tryEmit(
+                if (enabled) "Уведомления о молитвах включены" else "Уведомления отключены"
+            )
+        }
+    }
+
+    fun setNotificationLeadMinutes(minutes: Int) {
+        viewModelScope.launch {
+            repository.setNotificationLeadMinutes(minutes)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            _snackbarEvents.tryEmit(
+                if (minutes > 0) "Напоминание за $minutes мин до времени" else "Напоминание точно во время"
+            )
+        }
+    }
+
+    fun setNotificationSoundMode(mode: NotificationSoundMode) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            repository.setNotificationSoundMode(mode)
+            PrayerNotificationHelper.ensureChannel(ctx, mode)
+            PrayerAlarmScheduler.rescheduleAll(ctx)
+            PrayerNotificationHelper.playSoundPreview(ctx, mode)
+            _snackbarEvents.tryEmit("Звук уведомлений: ${mode.displayName}")
+        }
+    }
+
+    fun previewNotificationSound() {
+        val ctx = getApplication<Application>()
+        val mode = uiState.value.settings.notifications.soundMode
+        if (mode == NotificationSoundMode.SILENT) {
+            _snackbarEvents.tryEmit("Выбран беззвучный режим (только вибрация)")
+            return
+        }
+        val started = PrayerNotificationHelper.playSoundPreview(ctx, mode)
+        if (started) {
+            _snackbarEvents.tryEmit("Воспроизведение: ${mode.displayName}")
+        } else {
+            _snackbarEvents.tryEmit("Не удалось воспроизвести звук")
+        }
+    }
+
+    fun togglePrayerNotification(type: PrayerType, enabled: Boolean) {
+        viewModelScope.launch {
+            val wasMasterOff = !uiState.value.settings.notifications.enabled
+            if (enabled && wasMasterOff) {
+                repository.setNotificationsEnabled(true)
+            }
+            repository.setPrayerNotificationEnabled(type, enabled)
+            PrayerAlarmScheduler.rescheduleAll(getApplication())
+            _snackbarEvents.tryEmit(
+                if (enabled) "Уведомление для ${type.russianName} включено"
+                else "Уведомление для ${type.russianName} выключено"
+            )
+        }
+    }
+
+    fun sendTestNotification() {
+        val ctx = getApplication<Application>()
+        if (!PrayerNotificationHelper.hasNotificationPermission(ctx)) {
+            _snackbarEvents.tryEmit("Разрешите отправку уведомлений в системе")
+            return
+        }
+        val state = uiState.value
+        val next = state.today.nextPrayer
+        val prayerType = next?.prayerType ?: PrayerType.FAJR
+        val timeText = next?.formattedTargetTime
+            ?: state.today.todayTimes?.formattedFor(prayerType)
+            ?: "05:00"
+        val sourceLabel = if (state.today.todayTimes?.source == ScheduleSource.CUSTOM_MONTHLY) {
+            state.today.activeCustomScheduleName ?: "Своё расписание"
+        } else {
+            "Расчёт"
+        }
+        val soundMode = state.settings.notifications.soundMode
+        PrayerNotificationHelper.showPrayerNotification(
+            context = ctx,
+            prayerType = prayerType,
+            formattedTime = timeText,
+            locationName = state.settings.locationName,
+            leadMinutes = state.settings.notifications.leadMinutes,
+            sourceLabel = sourceLabel,
+            soundMode = soundMode
+        )
+        PrayerNotificationHelper.playSoundPreview(ctx, soundMode)
+        _snackbarEvents.tryEmit("Тестовое уведомление отправлено")
+    }
+
+    // Adhkar (Morning & Evening)
+    fun updateAdhkarDisplay(showArabic: Boolean, showTranslit: Boolean, showTranslation: Boolean) {
+        viewModelScope.launch {
+            repository.updateAdhkarDisplay(showArabic, showTranslit, showTranslation)
+        }
+    }
+
+    fun incrementDhikrCount(dhikrId: String, targetCount: Int) {
+        val current = uiState.value.adhkarPrefs
+        val dateKey = uiState.value.todayDateKey
+        val oldCount = current.counts[dhikrId] ?: 0
+        if (oldCount >= targetCount) return
+        val updated = current.counts.toMutableMap().apply {
+            put(dhikrId, (oldCount + 1).coerceAtMost(targetCount))
+        }
+        viewModelScope.launch {
+            repository.updateAdhkarCounts(dateKey, updated)
+        }
+    }
+
+    fun resetDhikrCount(dhikrId: String) {
+        val current = uiState.value.adhkarPrefs
+        val dateKey = uiState.value.todayDateKey
+        if (!current.counts.containsKey(dhikrId)) return
+        val updated = current.counts.toMutableMap().apply { remove(dhikrId) }
+        viewModelScope.launch {
+            repository.updateAdhkarCounts(dateKey, updated)
+        }
+    }
+
+    fun resetAllAdhkarForPeriod(period: AdhkarPeriod) {
+        val current = uiState.value.adhkarPrefs
+        val dateKey = uiState.value.todayDateKey
+        val periodIds = AdhkarCatalog.forPeriod(period).map { it.id }.toSet()
+        val updated = current.counts.filterKeys { it !in periodIds }
+        viewModelScope.launch {
+            repository.updateAdhkarCounts(dateKey, updated)
+            _snackbarEvents.tryEmit("Счётчик (${period.title.lowercase()}) сброшен")
+        }
     }
 
     fun updateThemeMode(mode: ThemeMode) {
@@ -471,5 +846,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun emitMessage(message: String) {
         _snackbarEvents.tryEmit(message)
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        PrayerNotificationHelper.stopSoundPreview()
     }
 }

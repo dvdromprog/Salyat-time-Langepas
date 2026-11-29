@@ -24,14 +24,19 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FileOpen
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.PhotoLibrary
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.AutoAwesome
+import androidx.compose.material.icons.outlined.OpenInNew
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
@@ -66,6 +71,7 @@ import com.example.domain.PrayerType
 import com.example.domain.formatMinutes
 import com.example.domain.parseTimeToMinutes
 import com.example.domain.russianMonthName
+import com.example.ui.VkRecognizedSchedule
 import com.example.ui.theme.JetBrainsMonoFamily
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -74,6 +80,9 @@ fun UploadOptionsBottomSheet(
     year: Int,
     month: Int,
     onDismiss: () -> Unit,
+    onSyncVk: () -> Unit,
+    onPickPhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
     onPickFile: () -> Unit,
     onPasteText: () -> Unit,
     onCreateFromCalc: () -> Unit,
@@ -84,6 +93,7 @@ fun UploadOptionsBottomSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 28.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -93,12 +103,57 @@ fun UploadOptionsBottomSheet(
                 style = MaterialTheme.typography.titleLarge
             )
             Text(
-                text = "${russianMonthName(month)} $year — выберите способ добавления своего расписания",
+                text = "${russianMonthName(month)} $year — выберите способ добавления или подготовки CSV/JSON",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
 
             Spacer(modifier = Modifier.height(4.dp))
+
+            ListItem(
+                headlineContent = { Text("Из постов ВКонтакте (mechetlangepas)") },
+                supportingContent = { Text("Подтянуть посты со страницы мечети, выбрать только фото времени молитв и создать таблицу") },
+                leadingContent = {
+                    Icon(Icons.Filled.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                modifier = Modifier
+                    .clickable {
+                        onDismiss()
+                        onSyncVk()
+                    }
+                    .testTag("sheet_option_vk_sync")
+            )
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text("Распознать по фото (галерея)") },
+                supportingContent = { Text("Загрузить фото расписания и автоматически перевести в таблицу, CSV или JSON") },
+                leadingContent = {
+                    Icon(Icons.Filled.PhotoLibrary, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                modifier = Modifier
+                    .clickable {
+                        onDismiss()
+                        onPickPhoto()
+                    }
+                    .testTag("sheet_option_photo_gallery")
+            )
+            HorizontalDivider()
+
+            ListItem(
+                headlineContent = { Text("Сфотографировать расписание") },
+                supportingContent = { Text("Снять бумажную таблицу камерой и распознать времена молитв") },
+                leadingContent = {
+                    Icon(Icons.Filled.PhotoCamera, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                },
+                modifier = Modifier
+                    .clickable {
+                        onDismiss()
+                        onTakePhoto()
+                    }
+                    .testTag("sheet_option_photo_camera")
+            )
+            HorizontalDivider()
 
             ListItem(
                 headlineContent = { Text("Выбрать файл (CSV или JSON)") },
@@ -255,7 +310,9 @@ fun PasteScheduleDialog(
 fun ImportPreviewDialog(
     draft: ParsedMonthDraft,
     onDismiss: () -> Unit,
-    onConfirm: (name: String, year: Int, month: Int) -> Unit
+    onConfirm: (name: String, year: Int, month: Int) -> Unit,
+    onExportDraftCsv: ((name: String, year: Int, month: Int) -> Unit)? = null,
+    onExportDraftJson: ((name: String, year: Int, month: Int) -> Unit)? = null
 ) {
     var name by remember(draft) { mutableStateOf(draft.suggestedName) }
     var targetYear by remember(draft) { mutableIntStateOf(draft.year) }
@@ -356,7 +413,7 @@ fun ImportPreviewDialog(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 210.dp),
+                        .heightIn(max = 200.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     items(draft.days, key = { it.dayOfMonth }) { entry ->
@@ -381,6 +438,34 @@ fun ImportPreviewDialog(
                         HorizontalDivider(thickness = 0.5.dp)
                     }
                 }
+
+                if (onExportDraftCsv != null || onExportDraftJson != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (onExportDraftCsv != null) {
+                            OutlinedButton(
+                                onClick = { onExportDraftCsv(name, targetYear, targetMonth) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("draft_export_csv_button")
+                            ) {
+                                Text("В файл CSV", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (onExportDraftJson != null) {
+                            OutlinedButton(
+                                onClick = { onExportDraftJson(name, targetYear, targetMonth) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("draft_export_json_button")
+                            ) {
+                                Text("В файл JSON", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
             }
         },
         confirmButton = {
@@ -394,6 +479,185 @@ fun ImportPreviewDialog(
         dismissButton = {
             TextButton(onClick = onDismiss) {
                 Text("Отмена")
+            }
+        }
+    )
+}
+
+@Composable
+fun PhotoExtractionProgressDialog() {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Распознавание фото") },
+        text = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                Text(
+                    text = "Считываем таблицу молитв и подготавливаем данные для расписания и CSV/JSON…",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
+fun VkSyncDialog(
+    initialUrl: String,
+    onDismiss: () -> Unit,
+    onStartSync: (String) -> Unit,
+    onOpenInBrowser: (String) -> Unit
+) {
+    var url by remember(initialUrl) { mutableStateOf(initialUrl) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(Icons.Filled.Public, contentDescription = null) },
+        title = { Text("Импорт из ВКонтакте") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = "Приложение загрузит последние посты сообщества, автоматически отфильтрует только фотографии с расписанием молитв (пропуская объявления и обычные фото) и преобразует таблицу в расписание.",
+                    style = MaterialTheme.typography.bodyMedium
+                )
+                OutlinedTextField(
+                    value = url,
+                    onValueChange = { url = it },
+                    label = { Text("Ссылка на страницу ВК") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vk_url_input")
+                )
+                TextButton(
+                    onClick = { onOpenInBrowser(url) },
+                    modifier = Modifier.testTag("vk_open_browser_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.OpenInNew,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Открыть страницу в браузере")
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onStartSync(url) },
+                enabled = url.isNotBlank(),
+                modifier = Modifier.testTag("vk_start_sync_button")
+            ) {
+                Text("Подтянуть расписание")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Отмена")
+            }
+        }
+    )
+}
+
+@Composable
+fun VkSyncProgressDialog(message: String) {
+    AlertDialog(
+        onDismissRequest = {},
+        title = { Text("Синхронизация с ВКонтакте") },
+        text = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                CircularProgressIndicator(modifier = Modifier.size(32.dp))
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            }
+        },
+        confirmButton = {}
+    )
+}
+
+@Composable
+fun VkFoundSchedulesDialog(
+    items: List<VkRecognizedSchedule>,
+    onSelect: (VkRecognizedSchedule) -> Unit,
+    onDismiss: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Найдено расписаний: ${items.size}") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Выбраны только фотографии со временем молитв. Нажмите на нужное расписание, чтобы открыть проверку или сохранить в CSV/JSON.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 280.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(items, key = { it.candidate.imageUrl }) { item ->
+                        Card(
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(item) }
+                                .testTag("vk_found_schedule_${item.candidate.postId}")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(12.dp),
+                                verticalArrangement = Arrangement.spacedBy(3.dp)
+                            ) {
+                                Text(
+                                    text = item.draft.suggestedName,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "${russianMonthName(item.draft.month)} ${item.draft.year} • ${item.draft.days.size} дн." +
+                                        if (item.candidate.postDate.isNotBlank()) " • ${item.candidate.postDate}" else "",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                if (item.candidate.postText.isNotBlank()) {
+                                    Text(
+                                        text = item.candidate.postText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Закрыть")
             }
         }
     )

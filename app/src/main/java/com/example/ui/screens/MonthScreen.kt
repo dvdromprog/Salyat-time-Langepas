@@ -27,10 +27,13 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -72,6 +75,11 @@ fun MonthScreen(
     onPreviousMonth: () -> Unit,
     onNextMonth: () -> Unit,
     onJumpToCurrentMonth: () -> Unit,
+    onOpenVkSync: () -> Unit,
+    onOpenVkInBrowser: (String) -> Unit,
+    onPickPhoto: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onDismissPhotoError: () -> Unit,
     onPickFile: () -> Unit,
     onImportPastedText: (rawText: String, title: String) -> Unit,
     onCreateFromCalc: (title: String) -> Unit,
@@ -121,37 +129,125 @@ fun MonthScreen(
                 onOpenSaved = { showSavedSheet = true }
             )
 
-            // Action Buttons Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Button(
-                    onClick = { showUploadSheet = true },
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("upload_month_button")
+            // Action Buttons Rows
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.UploadFile,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Загрузить месяц", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Button(
+                        onClick = { showUploadSheet = true },
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("upload_month_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.UploadFile,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Загрузить месяц", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    FilledTonalButton(
+                        onClick = { showSavedSheet = true },
+                        modifier = Modifier.testTag("saved_schedules_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.FolderOpen,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Мои (${monthState.allSavedSchedules.size})", maxLines = 1)
+                    }
                 }
 
-                FilledTonalButton(
-                    onClick = { showSavedSheet = true },
-                    modifier = Modifier.testTag("saved_schedules_button")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.FolderOpen,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text("Мои (${monthState.allSavedSchedules.size})")
+                    OutlinedButton(
+                        onClick = onPickPhoto,
+                        enabled = !state.isExtractingPhoto && state.vkSyncProgressMessage == null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_photo_import_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.PhotoCamera,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("По фото", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenVkSync,
+                        enabled = !state.isExtractingPhoto && state.vkSyncProgressMessage == null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("quick_vk_import_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Public,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Из ВК (мечеть)", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            state.photoExtractionError?.let { errorMsg ->
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("photo_extraction_error_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.WarningAmber,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                            Text(
+                                text = errorMsg,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            if (errorMsg.contains("vk", ignoreCase = true) ||
+                                errorMsg.contains("ВКонтакте", ignoreCase = true)
+                            ) {
+                                TextButton(onClick = { onOpenVkInBrowser(state.vkTargetUrl) }) {
+                                    Text("Открыть ВК")
+                                }
+                            }
+                            TextButton(onClick = onDismissPhotoError) {
+                                Text("Скрыть")
+                            }
+                        }
+                    }
                 }
             }
 
@@ -236,6 +332,9 @@ fun MonthScreen(
             year = monthState.year,
             month = monthState.month,
             onDismiss = { showUploadSheet = false },
+            onSyncVk = onOpenVkSync,
+            onPickPhoto = onPickPhoto,
+            onTakePhoto = onTakePhoto,
             onPickFile = onPickFile,
             onPasteText = { showPasteDialog = true },
             onCreateFromCalc = { showCreateCopyDialog = true },
