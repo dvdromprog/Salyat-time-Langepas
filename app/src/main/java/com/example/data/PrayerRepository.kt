@@ -2,6 +2,7 @@ package com.example.data
 
 import android.content.Context
 import android.net.Uri
+import android.provider.OpenableColumns
 import com.example.data.local.CustomDayEntity
 import com.example.data.local.CustomMonthEntity
 import com.example.data.local.CustomMonthWithDays
@@ -28,6 +29,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
+import java.io.File
 
 class PrayerRepository(
     private val context: Context,
@@ -238,6 +240,53 @@ class PrayerRepository(
 
     suspend fun setNotificationSoundMode(mode: NotificationSoundMode) =
         settingsStore.setNotificationSoundMode(mode)
+
+    suspend fun importCustomSoundFile(uri: Uri): Result<Pair<String, String>> = withContext(Dispatchers.IO) {
+        try {
+            var displayName = "Мой звук"
+            context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        cursor.getString(idx)?.takeIf { it.isNotBlank() }?.let { displayName = it }
+                    }
+                }
+            }
+            val mimeType = context.contentResolver.getType(uri).orEmpty()
+            val rawExt = displayName.substringAfterLast('.', "").lowercase().filter { it.isLetterOrDigit() }
+            val ext = when {
+                rawExt.length in 2..5 -> rawExt
+                mimeType.contains("mpeg") || mimeType.contains("mp3") -> "mp3"
+                mimeType.contains("wav") -> "wav"
+                mimeType.contains("ogg") -> "ogg"
+                mimeType.contains("aac") -> "aac"
+                mimeType.contains("mp4") || mimeType.contains("m4a") -> "m4a"
+                mimeType.contains("flac") -> "flac"
+                else -> "audio"
+            }
+
+            val dir = File(context.filesDir, "custom_sounds").apply { mkdirs() }
+            dir.listFiles()?.forEach { oldFile -> oldFile.delete() }
+            val destFile = File(dir, "custom_adhan_${System.currentTimeMillis()}.$ext")
+
+            val input = context.contentResolver.openInputStream(uri)
+                ?: return@withContext Result.failure(IllegalStateException("Не удалось открыть аудиофайл"))
+            input.use { src ->
+                destFile.outputStream().use { dst ->
+                    src.copyTo(dst)
+                }
+            }
+            if (!destFile.exists() || destFile.length() == 0L) {
+                destFile.delete()
+                return@withContext Result.failure(IllegalStateException("Выбранный файл пуст"))
+            }
+
+            settingsStore.setCustomNotificationSound(displayName, destFile.absolutePath)
+            Result.success(displayName to destFile.absolutePath)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     suspend fun setPrayerNotificationEnabled(type: PrayerType, enabled: Boolean) =
         settingsStore.setPrayerNotificationEnabled(type, enabled)

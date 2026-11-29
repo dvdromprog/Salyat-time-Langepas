@@ -16,50 +16,107 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.MainActivity
 import com.example.R
 import com.example.domain.NotificationSoundMode
 import com.example.domain.PrayerType
+import java.io.File
 
 object PrayerNotificationHelper {
 
     private const val CHANNEL_NAME_PREFIX = "Время молитвы"
     private const val CHANNEL_DESC = "Звуковые напоминания о наступлении времени каждого намаза и восхода"
+    private const val LEGACY_ADHAN_CHANNEL_ID = "prayer_times_adhan_v2"
+    private const val LEGACY_ALARM_CHANNEL_ID = "prayer_times_alarm_v2"
+    private const val CUSTOM_CHANNEL_PREFIX = "prayer_times_custom_"
 
     @Volatile
     private var activePreviewPlayer: MediaPlayer? = null
 
-    fun resolveSoundUri(context: Context, mode: NotificationSoundMode): Uri? = when (mode) {
+    fun effectiveChannelId(
+        soundMode: NotificationSoundMode,
+        customSoundPath: String = ""
+    ): String {
+        return if (soundMode == NotificationSoundMode.CUSTOM_FILE && customSoundPath.isNotBlank()) {
+            "$CUSTOM_CHANNEL_PREFIX${customSoundPath.hashCode().toUInt()}"
+        } else {
+            soundMode.channelId
+        }
+    }
+
+    fun resolveSoundUri(
+        context: Context,
+        mode: NotificationSoundMode,
+        customSoundPath: String = ""
+    ): Uri? = when (mode) {
         NotificationSoundMode.ADHAN_CHIME -> Uri.parse(
             "${ContentResolver.SCHEME_ANDROID_RESOURCE}://${context.packageName}/${R.raw.safa_adhan_chime}"
         )
         NotificationSoundMode.SYSTEM_DEFAULT ->
             RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        NotificationSoundMode.ALARM_TONE ->
-            RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+        NotificationSoundMode.CUSTOM_FILE -> {
+            val file = customSoundPath.takeIf { it.isNotBlank() }?.let(::File)
+            if (file != null && file.exists() && file.length() > 0L) {
+                runCatching {
+                    FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        file
+                    )
+                }.getOrNull()
+            } else {
+                null
+            }
+        }
         NotificationSoundMode.SILENT -> null
     }
 
     fun ensureChannel(
         context: Context,
-        soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME
+        soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+        customSoundPath: String = ""
     ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
                 ?: return
-            val channelId = soundMode.channelId
+
+            val channelId = effectiveChannelId(soundMode, customSoundPath)
+
+            // Clean up legacy or stale custom channels so changed custom files take effect cleanly
+            runCatching {
+                manager.notificationChannels
+                    ?.map { it.id }
+                    ?.forEach { existingId ->
+                        val isLegacy = existingId == LEGACY_ADHAN_CHANNEL_ID || existingId == LEGACY_ALARM_CHANNEL_ID
+                        val isStaleCustom = existingId.startsWith(CUSTOM_CHANNEL_PREFIX) && existingId != channelId
+                        if (isLegacy || isStaleCustom) {
+                            manager.deleteNotificationChannel(existingId)
+                        }
+                    }
+            }
+
             if (manager.getNotificationChannel(channelId) == null) {
-                val soundUri = resolveSoundUri(context, soundMode)
+                val resolvedUri = resolveSoundUri(context, soundMode, customSoundPath)
+                val channelSoundUri = if (soundMode == NotificationSoundMode.CUSTOM_FILE && resolvedUri == null) {
+                    resolveSoundUri(context, NotificationSoundMode.ADHAN_CHIME)
+                } else {
+                    resolvedUri
+                }
+
+                if (channelSoundUri != null && channelSoundUri.scheme == ContentResolver.SCHEME_CONTENT) {
+                    runCatching {
+                        context.grantUriPermission(
+                            "com.android.systemui",
+                            channelSoundUri,
+                            Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        )
+                    }
+                }
+
                 val audioAttrs = AudioAttributes.Builder()
                     .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                    .setUsage(
-                        if (soundMode == NotificationSoundMode.ALARM_TONE) {
-                            AudioAttributes.USAGE_ALARM
-                        } else {
-                            AudioAttributes.USAGE_NOTIFICATION_EVENT
-                        }
-                    )
+                    .setUsage(AudioAttributes.USAGE_NOTIFICATION_EVENT)
                     .build()
 
                 val channel = NotificationChannel(
@@ -69,8 +126,8 @@ object PrayerNotificationHelper {
                 ).apply {
                     description = CHANNEL_DESC
                     enableVibration(true)
-                    if (soundUri != null) {
-                        setSound(soundUri, audioAttrs)
+                    if (channelSoundUri != null) {
+                        setSound(channelSoundUri, audioAttrs)
                     } else {
                         setSound(null, null)
                     }
@@ -98,10 +155,11 @@ object PrayerNotificationHelper {
         locationName: String,
         leadMinutes: Int,
         sourceLabel: String,
-        soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME
+        soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+        customSoundPath: String = ""
     ) {
         if (!hasNotificationPermission(context)) return
-        ensureChannel(context, soundMode)
+        ensureChannel(context, soundMode, customSoundPath)
 
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -126,9 +184,15 @@ object PrayerNotificationHelper {
             "Наступило время молитвы ${prayerType.russianName} (${prayerType.arabicName}) • $locationName ($sourceLabel)"
         }
 
-        val soundUri = resolveSoundUri(context, soundMode)
+        val resolvedSoundUri = resolveSoundUri(context, soundMode, customSoundPath)
+        val soundUri = if (soundMode == NotificationSoundMode.CUSTOM_FILE && resolvedSoundUri == null) {
+            resolveSoundUri(context, NotificationSoundMode.ADHAN_CHIME)
+        } else {
+            resolvedSoundUri
+        }
+        val channelId = effectiveChannelId(soundMode, customSoundPath)
 
-        val builder = NotificationCompat.Builder(context, soundMode.channelId)
+        val builder = NotificationCompat.Builder(context, channelId)
             .setSmallIcon(R.mipmap.ic_launcher)
             .setContentTitle(title)
             .setContentText(body)
@@ -151,9 +215,13 @@ object PrayerNotificationHelper {
         }
     }
 
-    fun playSoundPreview(context: Context, soundMode: NotificationSoundMode): Boolean {
+    fun playSoundPreview(
+        context: Context,
+        soundMode: NotificationSoundMode,
+        customSoundPath: String = ""
+    ): Boolean {
         stopSoundPreview()
-        val uri = resolveSoundUri(context, soundMode) ?: return false
+        val uri = resolveSoundUri(context, soundMode, customSoundPath) ?: return false
         return runCatching {
             val player = MediaPlayer().apply {
                 setAudioAttributes(

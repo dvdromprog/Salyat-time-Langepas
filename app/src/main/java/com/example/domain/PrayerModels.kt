@@ -115,9 +115,9 @@ enum class NotificationSoundMode(
     val displayName: String,
     val channelId: String
 ) {
-    ADHAN_CHIME("Мелодия Азана", "prayer_times_adhan_v2"),
+    ADHAN_CHIME("Мелодия Азана", "prayer_times_adhan_v3"),
     SYSTEM_DEFAULT("Системный звук", "prayer_times_system_v2"),
-    ALARM_TONE("Будильник", "prayer_times_alarm_v2"),
+    CUSTOM_FILE("Свой файл", "prayer_times_custom_v3"),
     SILENT("Без звука", "prayer_times_silent_v2")
 }
 
@@ -125,6 +125,8 @@ data class NotificationSettings(
     val enabled: Boolean = false,
     val leadMinutes: Int = 0, // 0, 5, 10, 15
     val soundMode: NotificationSoundMode = NotificationSoundMode.ADHAN_CHIME,
+    val customSoundName: String = "",
+    val customSoundPath: String = "",
     val fajrEnabled: Boolean = true,
     val sunriseEnabled: Boolean = true,
     val dhuhrEnabled: Boolean = true,

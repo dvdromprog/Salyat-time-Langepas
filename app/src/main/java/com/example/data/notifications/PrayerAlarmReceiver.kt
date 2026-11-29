@@ -19,6 +19,7 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
         val leadMinutes = intent.getIntExtra(PrayerAlarmScheduler.EXTRA_LEAD_MINUTES, 0)
         val sourceLabel = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_SOURCE_LABEL) ?: "Расчёт"
         val soundModeName = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_SOUND_MODE)
+        val customSoundPath = intent.getStringExtra(PrayerAlarmScheduler.EXTRA_CUSTOM_SOUND_PATH) ?: ""
         val soundMode = NotificationSoundMode.entries.find { it.name == soundModeName }
             ?: NotificationSoundMode.ADHAN_CHIME
 
@@ -29,7 +30,8 @@ class PrayerAlarmReceiver : BroadcastReceiver() {
             locationName = location,
             leadMinutes = leadMinutes,
             sourceLabel = sourceLabel,
-            soundMode = soundMode
+            soundMode = soundMode,
+            customSoundPath = customSoundPath
         )
 
         val pendingResult = goAsync()

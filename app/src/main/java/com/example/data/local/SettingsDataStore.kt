@@ -50,6 +50,8 @@ class SettingsDataStore(private val context: Context) {
         val NOTIF_ENABLED = booleanPreferencesKey("notif_enabled")
         val NOTIF_LEAD_MINUTES = intPreferencesKey("notif_lead_minutes")
         val NOTIF_SOUND_MODE = stringPreferencesKey("notif_sound_mode")
+        val NOTIF_CUSTOM_SOUND_NAME = stringPreferencesKey("notif_custom_sound_name")
+        val NOTIF_CUSTOM_SOUND_PATH = stringPreferencesKey("notif_custom_sound_path")
         val NOTIF_FAJR = booleanPreferencesKey("notif_fajr")
         val NOTIF_SUNRISE = booleanPreferencesKey("notif_sunrise")
         val NOTIF_DHUHR = booleanPreferencesKey("notif_dhuhr")
@@ -96,6 +98,8 @@ class SettingsDataStore(private val context: Context) {
                 soundMode = prefs[Keys.NOTIF_SOUND_MODE]?.let { name ->
                     NotificationSoundMode.entries.find { it.name == name }
                 } ?: NotificationSoundMode.ADHAN_CHIME,
+                customSoundName = prefs[Keys.NOTIF_CUSTOM_SOUND_NAME] ?: "",
+                customSoundPath = prefs[Keys.NOTIF_CUSTOM_SOUND_PATH] ?: "",
                 fajrEnabled = prefs[Keys.NOTIF_FAJR] ?: true,
                 sunriseEnabled = prefs[Keys.NOTIF_SUNRISE] ?: true,
                 dhuhrEnabled = prefs[Keys.NOTIF_DHUHR] ?: true,
@@ -194,6 +198,14 @@ class SettingsDataStore(private val context: Context) {
     suspend fun setNotificationSoundMode(mode: NotificationSoundMode) {
         context.settingsDataStore.edit { prefs ->
             prefs[Keys.NOTIF_SOUND_MODE] = mode.name
+        }
+    }
+
+    suspend fun setCustomNotificationSound(name: String, path: String) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.NOTIF_CUSTOM_SOUND_NAME] = name
+            prefs[Keys.NOTIF_CUSTOM_SOUND_PATH] = path
+            prefs[Keys.NOTIF_SOUND_MODE] = NotificationSoundMode.CUSTOM_FILE.name
         }
     }
 

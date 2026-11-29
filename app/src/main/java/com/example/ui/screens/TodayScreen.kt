@@ -1,9 +1,5 @@
 package com.example.ui.screens
 
-import android.Manifest
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -36,13 +32,11 @@ import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.NightsStay
-import androidx.compose.material.icons.filled.NotificationsActive
 import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.WbTwilight
 import androidx.compose.material.icons.filled.Widgets
 import androidx.compose.material.icons.outlined.AutoAwesome
-import androidx.compose.material.icons.outlined.NotificationsOff
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -77,7 +71,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.data.notifications.PrayerNotificationHelper
 import com.example.domain.DailyPrayerTimes
 import com.example.domain.PrayerType
 import com.example.domain.ScheduleSource
@@ -94,26 +87,12 @@ import com.example.widget.PrayerWidgetUpdater
 fun TodayScreen(
     state: MainUiState,
     onToggleComparison: (Boolean) -> Unit,
-    onTogglePrayerNotification: (PrayerType, Boolean) -> Unit,
     onShowMessage: (String) -> Unit,
     onNavigateToMonth: () -> Unit,
     onNavigateToSettings: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var pendingNotificationPrayer by remember { mutableStateOf<PrayerType?>(null) }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission()
-    ) { granted ->
-        val target = pendingNotificationPrayer
-        pendingNotificationPrayer = null
-        if (granted && target != null) {
-            onTogglePrayerNotification(target, true)
-        } else if (!granted) {
-            onShowMessage("Разрешите уведомления в настройках системы, чтобы получать напоминания")
-        }
-    }
 
     val today = state.today
     val times = today.todayTimes
@@ -175,31 +154,13 @@ fun TodayScreen(
                         null
                     }
 
-                    val isNotificationActive = state.settings.notifications.enabled &&
-                        state.settings.notifications.isPrayerEnabled(prayerType)
-
                     PrayerTimeRowCard(
                         prayerType = prayerType,
                         formattedTime = formatMinutes(timeMin),
                         isNextPrayer = isNext,
                         isCustomSource = times.source == ScheduleSource.CUSTOM_MONTHLY,
                         deltaMinutesVsCalc = deltaMin,
-                        remainingLabel = if (isNext) "Через ${nextPrayer?.countdownText}" else null,
-                        isNotificationEnabled = isNotificationActive,
-                        onToggleNotification = {
-                            if (isNotificationActive) {
-                                onTogglePrayerNotification(prayerType, false)
-                            } else {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    !PrayerNotificationHelper.hasNotificationPermission(context)
-                                ) {
-                                    pendingNotificationPrayer = prayerType
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                } else {
-                                    onTogglePrayerNotification(prayerType, true)
-                                }
-                            }
-                        }
+                        remainingLabel = if (isNext) "Через ${nextPrayer?.countdownText}" else null
                     )
                 }
             }
@@ -501,9 +462,7 @@ private fun PrayerTimeRowCard(
     isNextPrayer: Boolean,
     isCustomSource: Boolean,
     deltaMinutesVsCalc: Int?,
-    remainingLabel: String?,
-    isNotificationEnabled: Boolean,
-    onToggleNotification: () -> Unit
+    remainingLabel: String?
 ) {
     val containerColor = if (isNextPrayer) {
         MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
@@ -527,7 +486,7 @@ private fun PrayerTimeRowCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(start = 16.dp, end = 8.dp, top = 12.dp, bottom = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
@@ -606,51 +565,23 @@ private fun PrayerTimeRowCard(
                 }
             }
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = formattedTime,
-                        fontFamily = JetBrainsMonoFamily,
-                        fontWeight = if (isNextPrayer) FontWeight.Bold else FontWeight.SemiBold,
-                        fontSize = 21.sp,
-                        color = if (isNextPrayer) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        }
-                    )
-                    if (isCustomSource) {
-                        Text(
-                            text = "своё",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.secondary
-                        )
+            Column(horizontalAlignment = Alignment.End) {
+                Text(
+                    text = formattedTime,
+                    fontFamily = JetBrainsMonoFamily,
+                    fontWeight = if (isNextPrayer) FontWeight.Bold else FontWeight.SemiBold,
+                    fontSize = 21.sp,
+                    color = if (isNextPrayer) {
+                        MaterialTheme.colorScheme.primary
+                    } else {
+                        MaterialTheme.colorScheme.onSurface
                     }
-                }
-
-                IconButton(
-                    onClick = onToggleNotification,
-                    modifier = Modifier.testTag("prayer_bell_${prayerType.name.lowercase()}")
-                ) {
-                    Icon(
-                        imageVector = if (isNotificationEnabled) {
-                            Icons.Filled.NotificationsActive
-                        } else {
-                            Icons.Outlined.NotificationsOff
-                        },
-                        contentDescription = if (isNotificationEnabled) {
-                            "Отключить уведомление для ${prayerType.russianName}"
-                        } else {
-                            "Включить уведомление для ${prayerType.russianName}"
-                        },
-                        tint = if (isNotificationEnabled) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
-                        }
+                )
+                if (isCustomSource) {
+                    Text(
+                        text = "своё",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
             }

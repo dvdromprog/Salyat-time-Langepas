@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Surface
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.CalendarMonth
@@ -41,12 +44,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavGraph.Companion.findStartDestination
@@ -87,11 +93,11 @@ private data class NavTab(
 
 private val appTabs = listOf(
     NavTab(
-        route = ROUTE_TODAY,
-        label = "Сегодня",
-        selectedIcon = Icons.Filled.Schedule,
-        unselectedIcon = Icons.Outlined.Schedule,
-        testTag = "nav_tab_today"
+        route = ROUTE_ADHKAR,
+        label = "Азкары",
+        selectedIcon = Icons.Filled.AutoStories,
+        unselectedIcon = Icons.Outlined.AutoStories,
+        testTag = "nav_tab_adhkar"
     ),
     NavTab(
         route = ROUTE_MONTH,
@@ -101,11 +107,11 @@ private val appTabs = listOf(
         testTag = "nav_tab_month"
     ),
     NavTab(
-        route = ROUTE_ADHKAR,
-        label = "Азкары",
-        selectedIcon = Icons.Filled.AutoStories,
-        unselectedIcon = Icons.Outlined.AutoStories,
-        testTag = "nav_tab_adhkar"
+        route = ROUTE_TODAY,
+        label = "Сегодня",
+        selectedIcon = Icons.Filled.Schedule,
+        unselectedIcon = Icons.Outlined.Schedule,
+        testTag = "nav_tab_today"
     ),
     NavTab(
         route = ROUTE_COMPASS,
@@ -272,20 +278,49 @@ fun MihrabApp(
                         NavigationBar {
                             appTabs.forEach { tab ->
                                 val selected = currentRoute == tab.route
+                                val isCenterToday = tab.route == ROUTE_TODAY
                                 NavigationBarItem(
                                     selected = selected,
                                     onClick = { navigateToTab(tab.route) },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
-                                        )
+                                        if (isCenterToday) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                },
+                                                modifier = Modifier.size(38.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label,
+                                                        tint = if (selected) {
+                                                            MaterialTheme.colorScheme.onPrimary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        },
+                                                        modifier = Modifier.size(25.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                                modifier = Modifier.size(21.dp)
+                                            )
+                                        }
                                     },
                                     label = {
                                         Text(
                                             text = tab.label,
                                             maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
+                                            overflow = TextOverflow.Ellipsis,
+                                            fontSize = if (isCenterToday) 12.sp else 11.sp,
+                                            fontWeight = if (isCenterToday || selected) FontWeight.SemiBold else FontWeight.Medium
                                         )
                                     },
                                     modifier = Modifier.testTag(tab.testTag)
@@ -305,16 +340,48 @@ fun MihrabApp(
                         NavigationRail(modifier = Modifier.fillMaxHeight()) {
                             appTabs.forEach { tab ->
                                 val selected = currentRoute == tab.route
+                                val isCenterToday = tab.route == ROUTE_TODAY
                                 NavigationRailItem(
                                     selected = selected,
                                     onClick = { navigateToTab(tab.route) },
                                     icon = {
-                                        Icon(
-                                            imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
-                                            contentDescription = tab.label
+                                        if (isCenterToday) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (selected) {
+                                                    MaterialTheme.colorScheme.primary
+                                                } else {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Box(contentAlignment = Alignment.Center) {
+                                                    Icon(
+                                                        imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                        contentDescription = tab.label,
+                                                        tint = if (selected) {
+                                                            MaterialTheme.colorScheme.onPrimary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                                        },
+                                                        modifier = Modifier.size(26.dp)
+                                                    )
+                                                }
+                                            }
+                                        } else {
+                                            Icon(
+                                                imageVector = if (selected) tab.selectedIcon else tab.unselectedIcon,
+                                                contentDescription = tab.label,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                    },
+                                    label = {
+                                        Text(
+                                            text = tab.label,
+                                            fontWeight = if (isCenterToday || selected) FontWeight.SemiBold else FontWeight.Medium
                                         )
                                     },
-                                    label = { Text(tab.label) },
                                     modifier = Modifier.testTag(tab.testTag)
                                 )
                             }
@@ -330,7 +397,6 @@ fun MihrabApp(
                                 TodayScreen(
                                     state = state,
                                     onToggleComparison = viewModel::togglePreferCalculatedPreview,
-                                    onTogglePrayerNotification = viewModel::togglePrayerNotification,
                                     onShowMessage = viewModel::emitMessage,
                                     onNavigateToMonth = { navigateToTab(ROUTE_MONTH) },
                                     onNavigateToSettings = { navigateToTab(ROUTE_SETTINGS) }
@@ -429,6 +495,7 @@ fun MihrabApp(
                                     onSetNotificationsEnabled = viewModel::setNotificationsEnabled,
                                     onSetNotificationLeadMinutes = viewModel::setNotificationLeadMinutes,
                                     onSetNotificationSoundMode = viewModel::setNotificationSoundMode,
+                                    onImportCustomNotificationSound = viewModel::importCustomNotificationSound,
                                     onPreviewNotificationSound = viewModel::previewNotificationSound,
                                     onTogglePrayerNotification = viewModel::togglePrayerNotification,
                                     onSendTestNotification = viewModel::sendTestNotification,

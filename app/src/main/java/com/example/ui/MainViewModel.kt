@@ -729,25 +729,62 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setNotificationSoundMode(mode: NotificationSoundMode) {
         val ctx = getApplication<Application>()
+        val customPath = uiState.value.settings.notifications.customSoundPath
         viewModelScope.launch {
             repository.setNotificationSoundMode(mode)
-            PrayerNotificationHelper.ensureChannel(ctx, mode)
+            PrayerNotificationHelper.ensureChannel(ctx, mode, customPath)
             PrayerAlarmScheduler.rescheduleAll(ctx)
-            PrayerNotificationHelper.playSoundPreview(ctx, mode)
+            if (mode != NotificationSoundMode.CUSTOM_FILE || customPath.isNotBlank()) {
+                PrayerNotificationHelper.playSoundPreview(ctx, mode, customPath)
+            }
             _snackbarEvents.tryEmit("Звук уведомлений: ${mode.displayName}")
+        }
+    }
+
+    fun importCustomNotificationSound(uri: Uri) {
+        val ctx = getApplication<Application>()
+        viewModelScope.launch {
+            repository.importCustomSoundFile(uri)
+                .onSuccess { (displayName, path) ->
+                    PrayerNotificationHelper.ensureChannel(
+                        context = ctx,
+                        soundMode = NotificationSoundMode.CUSTOM_FILE,
+                        customSoundPath = path
+                    )
+                    PrayerAlarmScheduler.rescheduleAll(ctx)
+                    PrayerNotificationHelper.playSoundPreview(
+                        context = ctx,
+                        soundMode = NotificationSoundMode.CUSTOM_FILE,
+                        customSoundPath = path
+                    )
+                    _snackbarEvents.tryEmit("Установлен свой звук: $displayName")
+                }
+                .onFailure { err ->
+                    _snackbarEvents.tryEmit(err.localizedMessage ?: "Не удалось загрузить аудиофайл")
+                }
         }
     }
 
     fun previewNotificationSound() {
         val ctx = getApplication<Application>()
-        val mode = uiState.value.settings.notifications.soundMode
+        val notif = uiState.value.settings.notifications
+        val mode = notif.soundMode
         if (mode == NotificationSoundMode.SILENT) {
             _snackbarEvents.tryEmit("Выбран беззвучный режим (только вибрация)")
             return
         }
-        val started = PrayerNotificationHelper.playSoundPreview(ctx, mode)
+        if (mode == NotificationSoundMode.CUSTOM_FILE && notif.customSoundPath.isBlank()) {
+            _snackbarEvents.tryEmit("Сначала выберите свой аудиофайл")
+            return
+        }
+        val started = PrayerNotificationHelper.playSoundPreview(ctx, mode, notif.customSoundPath)
         if (started) {
-            _snackbarEvents.tryEmit("Воспроизведение: ${mode.displayName}")
+            val label = if (mode == NotificationSoundMode.CUSTOM_FILE && notif.customSoundName.isNotBlank()) {
+                notif.customSoundName
+            } else {
+                mode.displayName
+            }
+            _snackbarEvents.tryEmit("Воспроизведение: $label")
         } else {
             _snackbarEvents.tryEmit("Не удалось воспроизвести звук")
         }
@@ -786,6 +823,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             "Расчёт"
         }
         val soundMode = state.settings.notifications.soundMode
+        val customSoundPath = state.settings.notifications.customSoundPath
         PrayerNotificationHelper.showPrayerNotification(
             context = ctx,
             prayerType = prayerType,
@@ -793,9 +831,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             locationName = state.settings.locationName,
             leadMinutes = state.settings.notifications.leadMinutes,
             sourceLabel = sourceLabel,
-            soundMode = soundMode
+            soundMode = soundMode,
+            customSoundPath = customSoundPath
         )
-        PrayerNotificationHelper.playSoundPreview(ctx, soundMode)
+        PrayerNotificationHelper.playSoundPreview(ctx, soundMode, customSoundPath)
         _snackbarEvents.tryEmit("Тестовое уведомление отправлено")
     }
 

@@ -23,6 +23,7 @@ object PrayerAlarmScheduler {
     const val EXTRA_LEAD_MINUTES = "extra_lead_minutes"
     const val EXTRA_SOURCE_LABEL = "extra_source_label"
     const val EXTRA_SOUND_MODE = "extra_sound_mode"
+    const val EXTRA_CUSTOM_SOUND_PATH = "extra_custom_sound_path"
 
     private const val REQUEST_CODE_BASE = 5100
 
@@ -35,7 +36,11 @@ object PrayerAlarmScheduler {
         cancelAll(context)
         if (!settings.notifications.enabled) return
 
-        PrayerNotificationHelper.ensureChannel(context, settings.notifications.soundMode)
+        PrayerNotificationHelper.ensureChannel(
+            context = context,
+            soundMode = settings.notifications.soundMode,
+            customSoundPath = settings.notifications.customSoundPath
+        )
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
 
         val tz = TimeZone.getTimeZone(settings.timeZoneId)
@@ -102,6 +107,7 @@ object PrayerAlarmScheduler {
                 putExtra(EXTRA_LEAD_MINUTES, leadMinutes)
                 putExtra(EXTRA_SOURCE_LABEL, sourceLabel)
                 putExtra(EXTRA_SOUND_MODE, settings.notifications.soundMode.name)
+                putExtra(EXTRA_CUSTOM_SOUND_PATH, settings.notifications.customSoundPath)
             }
 
             val pendingIntent = PendingIntent.getBroadcast(

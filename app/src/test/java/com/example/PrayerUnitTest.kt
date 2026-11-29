@@ -134,6 +134,12 @@ class PrayerUnitTest {
         assertEquals(android.content.ContentResolver.SCHEME_ANDROID_RESOURCE, adhanUri?.scheme)
         assertTrue(adhanUri.toString().endsWith("/${R.raw.safa_adhan_chime}"))
         assertNull(PrayerNotificationHelper.resolveSoundUri(ctx, NotificationSoundMode.SILENT))
+        assertNull(PrayerNotificationHelper.resolveSoundUri(ctx, NotificationSoundMode.CUSTOM_FILE, ""))
+
+        val ch1 = PrayerNotificationHelper.effectiveChannelId(NotificationSoundMode.CUSTOM_FILE, "/tmp/a.mp3")
+        val ch2 = PrayerNotificationHelper.effectiveChannelId(NotificationSoundMode.CUSTOM_FILE, "/tmp/b.mp3")
+        assertTrue(ch1 != ch2)
+        assertTrue(ch1.startsWith("prayer_times_custom_"))
     }
 
     @Test

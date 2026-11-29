@@ -5,6 +5,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddToHomeScreen
+import androidx.compose.material.icons.filled.AudioFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.EditLocationAlt
@@ -112,6 +114,7 @@ fun SettingsScreen(
     onSetNotificationsEnabled: (Boolean) -> Unit,
     onSetNotificationLeadMinutes: (Int) -> Unit,
     onSetNotificationSoundMode: (NotificationSoundMode) -> Unit,
+    onImportCustomNotificationSound: (Uri) -> Unit,
     onPreviewNotificationSound: () -> Unit,
     onTogglePrayerNotification: (PrayerType, Boolean) -> Unit,
     onSendTestNotification: () -> Unit,
@@ -162,6 +165,12 @@ fun SettingsScreen(
             notifDeniedNote = true
             onShowMessage("Разрешение на уведомления отклонено. Включите его в системных настройках.")
         }
+    }
+
+    val audioPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        uri?.let(onImportCustomNotificationSound)
     }
 
     Box(
@@ -403,7 +412,13 @@ fun SettingsScreen(
                         NotificationSoundMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = notif.soundMode == mode,
-                                onClick = { onSetNotificationSoundMode(mode) },
+                                onClick = {
+                                    if (mode == NotificationSoundMode.CUSTOM_FILE && notif.customSoundPath.isBlank()) {
+                                        audioPickerLauncher.launch(arrayOf("audio/*"))
+                                    } else {
+                                        onSetNotificationSoundMode(mode)
+                                    }
+                                },
                                 label = { Text(mode.displayName) },
                                 leadingIcon = if (notif.soundMode == mode) {
                                     {
@@ -416,6 +431,53 @@ fun SettingsScreen(
                                 } else null,
                                 modifier = Modifier.testTag("notif_sound_${mode.name.lowercase()}")
                             )
+                        }
+                    }
+
+                    if (notif.soundMode == NotificationSoundMode.CUSTOM_FILE || notif.customSoundName.isNotBlank()) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            shape = MaterialTheme.shapes.medium,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AudioFile,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Column {
+                                        Text(
+                                            text = "Свой звуковой файл",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = notif.customSoundName.ifBlank { "Аудиофайл не выбран" },
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                                TextButton(
+                                    onClick = { audioPickerLauncher.launch(arrayOf("audio/*")) },
+                                    modifier = Modifier.testTag("settings_pick_custom_sound_button")
+                                ) {
+                                    Text(if (notif.customSoundPath.isBlank()) "Выбрать" else "Заменить")
+                                }
+                            }
                         }
                     }
 
