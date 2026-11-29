@@ -25,10 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -37,7 +33,6 @@ import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -129,77 +124,20 @@ fun MonthScreen(
                 onOpenSaved = { showSavedSheet = true }
             )
 
-            // Action Buttons Rows
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Button(
-                        onClick = { showUploadSheet = true },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("upload_month_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.UploadFile,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Загрузить месяц", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-
-                    FilledTonalButton(
-                        onClick = { showSavedSheet = true },
-                        modifier = Modifier.testTag("saved_schedules_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.FolderOpen,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Мои (${monthState.allSavedSchedules.size})", maxLines = 1)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = onPickPhoto,
-                        enabled = !state.isExtractingPhoto && state.vkSyncProgressMessage == null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_photo_import_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.PhotoCamera,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("По фото", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-
-                    OutlinedButton(
-                        onClick = onOpenVkSync,
-                        enabled = !state.isExtractingPhoto && state.vkSyncProgressMessage == null,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("quick_vk_import_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Public,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text("Из ВК (мечеть)", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
+            // Single primary upload action button
+            Button(
+                onClick = { showUploadSheet = true },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("upload_month_button")
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.UploadFile,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text("Загрузить месяц", maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
 
             state.photoExtractionError?.let { errorMsg ->
@@ -240,7 +178,7 @@ fun MonthScreen(
                                 errorMsg.contains("ВКонтакте", ignoreCase = true)
                             ) {
                                 TextButton(onClick = { onOpenVkInBrowser(state.vkTargetUrl) }) {
-                                    Text("Открыть ВК")
+                                    Text("Открыть ВК в приложении")
                                 }
                             }
                             TextButton(onClick = onDismissPhotoError) {

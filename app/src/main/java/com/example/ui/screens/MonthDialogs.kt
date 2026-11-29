@@ -1,11 +1,18 @@
 package com.example.ui.screens
 
+import android.annotation.SuppressLint
+import android.webkit.CookieManager
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
@@ -27,6 +35,7 @@ import androidx.compose.material.icons.filled.FileOpen
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Remove
 import androidx.compose.material.icons.filled.TableChart
 import androidx.compose.material.icons.outlined.AutoAwesome
@@ -55,6 +64,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,7 +73,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.local.CustomMonthWithDays
+import com.example.data.vk.VkPostPhotoCandidate
+import com.example.data.vk.VkScheduleFetcher
 import com.example.domain.CustomDayEntry
 import com.example.domain.DailyPrayerTimes
 import com.example.domain.ParsedMonthDraft
@@ -73,6 +88,7 @@ import com.example.domain.parseTimeToMinutes
 import com.example.domain.russianMonthName
 import com.example.ui.VkRecognizedSchedule
 import com.example.ui.theme.JetBrainsMonoFamily
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -513,6 +529,7 @@ fun VkSyncDialog(
     initialUrl: String,
     onDismiss: () -> Unit,
     onStartSync: (String) -> Unit,
+    onOpenInAppBrowser: (String) -> Unit,
     onOpenInBrowser: (String) -> Unit
 ) {
     var url by remember(initialUrl) { mutableStateOf(initialUrl) }
@@ -524,7 +541,7 @@ fun VkSyncDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Приложение загрузит последние записи со стены сообщества, автоматически отфильтрует только фотографии с расписанием молитв (пропуская объявления и обычные фото) и преобразует таблицу в расписание.",
+                    text = "Приложение загрузит последние записи со стены сообщества, отберёт только фото с расписанием молитв и преобразует таблицу в расписание.",
                     style = MaterialTheme.typography.bodyMedium
                 )
                 OutlinedTextField(
@@ -536,6 +553,21 @@ fun VkSyncDialog(
                         .fillMaxWidth()
                         .testTag("vk_url_input")
                 )
+                OutlinedButton(
+                    onClick = { onOpenInAppBrowser(url) },
+                    enabled = url.isNotBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("vk_open_in_app_browser_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Public,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Открыть стену в приложении")
+                }
                 TextButton(
                     onClick = { onOpenInBrowser(url) },
                     modifier = Modifier.testTag("vk_open_browser_button")
@@ -546,7 +578,7 @@ fun VkSyncDialog(
                         modifier = Modifier.size(16.dp)
                     )
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text("Открыть стену в браузере")
+                    Text("Открыть во внешнем браузере")
                 }
             }
         },
@@ -565,6 +597,126 @@ fun VkSyncDialog(
             }
         }
     )
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+fun VkWebBrowserDialog(
+    initialUrl: String,
+    onDismiss: () -> Unit,
+    onScanPagePhotos: (List<VkPostPhotoCandidate>, String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val startUrl = remember(initialUrl) { VkScheduleFetcher.normalizeVkUrl(initialUrl) }
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var isScanning by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(12.dp),
+            shape = MaterialTheme.shapes.large,
+            color = MaterialTheme.colorScheme.surface
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "Стена ВКонтакте",
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    IconButton(onClick = { webViewRef?.reload() }) {
+                        Icon(Icons.Filled.Refresh, contentDescription = "Обновить")
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Filled.Close, contentDescription = "Закрыть")
+                    }
+                }
+
+                HorizontalDivider()
+
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    AndroidView(
+                        factory = { ctx ->
+                            val cm = CookieManager.getInstance()
+                            cm.setAcceptCookie(true)
+                            WebView(ctx).apply {
+                                cm.setAcceptThirdPartyCookies(this, true)
+                                settings.apply {
+                                    javaScriptEnabled = true
+                                    domStorageEnabled = true
+                                    loadsImagesAutomatically = true
+                                    blockNetworkImage = false
+                                    cacheMode = WebSettings.LOAD_DEFAULT
+                                    userAgentString =
+                                        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36"
+                                }
+                                webViewClient = WebViewClient()
+                                loadUrl(startUrl)
+                                webViewRef = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                HorizontalDivider()
+
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Прокрутите ленту до нужного поста с расписанием (при необходимости войдите) и нажмите кнопку ниже.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Button(
+                        onClick = {
+                            val view = webViewRef ?: return@Button
+                            if (isScanning) return@Button
+                            isScanning = true
+                            scope.launch {
+                                val candidates = VkScheduleFetcher.extractCandidatesFromLiveWebView(view)
+                                val currentUrl = view.url ?: startUrl
+                                isScanning = false
+                                onScanPagePhotos(candidates, currentUrl)
+                            }
+                        },
+                        enabled = !isScanning && webViewRef != null,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("vk_webview_scan_button")
+                    ) {
+                        if (isScanning) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Ищем фото…")
+                        } else {
+                            Text("Считать фото со стены")
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

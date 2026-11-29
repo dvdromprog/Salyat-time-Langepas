@@ -5,6 +5,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.util.Log
+import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
@@ -15,6 +16,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONArray
 import org.json.JSONTokener
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -29,9 +31,9 @@ private const val MAX_REDIRECTS = 6
 private const val CONNECT_TIMEOUT_MS = 15_000
 private const val READ_TIMEOUT_MS = 20_000
 private const val MAX_BITMAP_SIDE_PX = 1800
-private const val MIN_PHOTO_SIDE_PX = 200
-private const val MAX_CANDIDATES = 12
-private const val WEBVIEW_TIMEOUT_MS = 15_000L
+private const val MIN_PHOTO_SIDE_PX = 180
+private const val MAX_CANDIDATES = 14
+private const val WEBVIEW_TIMEOUT_MS = 22_000L
 
 const val DEFAULT_VK_MOSQUE_URL = "https://m.vk.ru/mechetlangepas"
 private const val MOBILE_CHROME_UA =
@@ -66,6 +68,102 @@ object VkScheduleFetcher {
         "сентябр", "октябр", "ноябр", "декабр", "рамадан", "рамазан", "шавваль"
     )
 
+    private val jsDomExtractorScript = """
+        (function() {
+            try {
+                var results = [];
+                var seen = {};
+                function addCandidate(url, el, w, h) {
+                    if (!url || typeof url !== 'string') return;
+                    url = url.trim();
+                    if (url.indexOf('//') === 0) url = 'https:' + url;
+                    if (url.indexOf('http://') !== 0 && url.indexOf('https://') !== 0) return;
+                    if (seen[url]) return;
+                    seen[url] = true;
+                    var postEl = el ? el.closest('[data-post-id], article, .wall_item, .wall_post, .post, [id^="wall-"], [data-testid="post"]') : null;
+                    var postId = '';
+                    var postText = '';
+                    var postDate = '';
+                    if (postEl) {
+                        postId = postEl.getAttribute('data-post-id') || postEl.id || '';
+                        if (!postId) {
+                            var wallLink = postEl.querySelector('a[href*="wall-"]');
+                            if (wallLink) {
+                                var m = (wallLink.getAttribute('href') || '').match(/wall-\d+_\d+/);
+                                if (m) postId = m[0];
+                            }
+                        }
+                        var textEl = postEl.querySelector('.pi_text, .wall_post_text, .PostTextMore, [data-testid="post-text"]');
+                        postText = (textEl ? textEl.innerText : postEl.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 240);
+                        var dateEl = postEl.querySelector('.wi_date, .rel_date, .PostHeaderSubtitle, time');
+                        postDate = dateEl ? (dateEl.innerText || '').trim().slice(0, 48) : '';
+                    } else if (el && el.alt) {
+                        postText = String(el.alt).slice(0, 180);
+                    }
+                    results.push({
+                        url: url,
+                        postId: postId,
+                        postDate: postDate,
+                        postText: postText,
+                        width: w || 0,
+                        height: h || 0
+                    });
+                }
+
+                var imgs = document.querySelectorAll('img');
+                for (var i = 0; i < imgs.length; i++) {
+                    var img = imgs[i];
+                    var rect = img.getBoundingClientRect ? img.getBoundingClientRect() : {width: 0, height: 0};
+                    var w = img.naturalWidth || Math.round(rect.width || 0);
+                    var h = img.naturalHeight || Math.round(rect.height || 0);
+                    if ((w > 0 && w < 90) && (h > 0 && h < 90)) continue;
+                    var srcSet = img.getAttribute('srcset') || img.getAttribute('data-srcset') || '';
+                    if (srcSet) {
+                        var parts = srcSet.split(',');
+                        var bestUrl = '';
+                        var bestW = -1;
+                        for (var k = 0; k < parts.length; k++) {
+                            var seg = parts[k].trim().split(/\s+/);
+                            if (seg[0]) {
+                                var desc = parseInt((seg[1] || '0').replace(/[^\d]/g, ''), 10) || 0;
+                                if (!bestUrl || desc >= bestW) {
+                                    bestUrl = seg[0];
+                                    bestW = desc;
+                                }
+                            }
+                        }
+                        if (bestUrl) addCandidate(bestUrl, img, w, h);
+                    }
+                    addCandidate(img.currentSrc || img.src || img.getAttribute('data-src'), img, w, h);
+                }
+
+                var styled = document.querySelectorAll('[data-src_big], [style*="background-image"]');
+                for (var j = 0; j < styled.length; j++) {
+                    var node = styled[j];
+                    var big = node.getAttribute('data-src_big');
+                    if (big) {
+                        addCandidate(big.split('|')[0], node, 600, 600);
+                    }
+                    var bg = '';
+                    try {
+                        bg = (node.style && node.style.backgroundImage) || window.getComputedStyle(node).backgroundImage || '';
+                    } catch (e) {}
+                    if (bg && bg.indexOf('url(') !== -1) {
+                        var mBg = bg.match(/url\(\s*["']?([^"')]+)["']?\s*\)/i);
+                        if (mBg && mBg[1]) {
+                            var r = node.getBoundingClientRect ? node.getBoundingClientRect() : {width: 0, height: 0};
+                            addCandidate(mBg[1], node, Math.round(r.width || 0), Math.round(r.height || 0));
+                        }
+                    }
+                }
+
+                return JSON.stringify(results);
+            } catch (err) {
+                return '[]';
+            }
+        })();
+    """.trimIndent()
+
     fun normalizeVkUrl(rawInput: String): String {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return DEFAULT_VK_MOSQUE_URL
@@ -96,13 +194,27 @@ object VkScheduleFetcher {
         return urls.distinct()
     }
 
+    private fun buildExtendedMirrorUrls(normalizedUrl: String): List<String> {
+        val base = buildWallRequestUrls(normalizedUrl).toMutableList()
+        val slug = normalizedUrl.removePrefix("https://m.vk.ru/")
+            .removePrefix("https://m.vk.com/")
+            .removePrefix("https://vk.ru/")
+            .removePrefix("https://vk.com/")
+            .trim('/')
+        if (slug.isNotBlank() && !slug.contains("/")) {
+            base.add("https://vk.com/$slug?own=1")
+            base.add("https://m.vk.com/$slug?own=1")
+        }
+        return base.distinct()
+    }
+
     suspend fun fetchWallPhotoCandidates(
         communityUrl: String = DEFAULT_VK_MOSQUE_URL,
         context: Context? = null
     ): VkFetchResult = withContext(Dispatchers.IO) {
         val normalizedUrl = normalizeVkUrl(communityUrl)
         try {
-            val urlsToTry = buildWallRequestUrls(normalizedUrl)
+            val urlsToTry = buildExtendedMirrorUrls(normalizedUrl)
             var lastStatus = 0
             var redirectedToLogin = false
             var discoveredOwnerId: String? = null
@@ -128,45 +240,55 @@ object VkScheduleFetcher {
                 }
             }
 
-            // If a numeric group/owner ID was present on the page, also try direct /wall-<id>?own=1
             if (discoveredOwnerId != null) {
-                val directWallUrl = "https://m.vk.ru/wall-$discoveredOwnerId?own=1"
-                val response = fetchHtmlWithRedirects(directWallUrl)
-                lastStatus = response.statusCode
-                if (isLoginGateUrl(response.finalUrl)) {
-                    redirectedToLogin = true
-                } else if (response.statusCode in 200..299 && response.body.isNotBlank()) {
-                    val candidates = extractPhotoCandidatesFromHtml(response.body)
-                    if (candidates.isNotEmpty()) {
-                        return@withContext VkFetchResult.Success(
-                            candidates = candidates,
-                            normalizedUrl = normalizedUrl
-                        )
+                val directUrls = listOf(
+                    "https://m.vk.ru/wall-$discoveredOwnerId?own=1",
+                    "https://m.vk.ru/photos-$discoveredOwnerId"
+                )
+                for (directUrl in directUrls) {
+                    val response = fetchHtmlWithRedirects(directUrl)
+                    lastStatus = response.statusCode
+                    if (isLoginGateUrl(response.finalUrl)) {
+                        redirectedToLogin = true
+                    } else if (response.statusCode in 200..299 && response.body.isNotBlank()) {
+                        val candidates = extractPhotoCandidatesFromHtml(response.body)
+                        if (candidates.isNotEmpty()) {
+                            return@withContext VkFetchResult.Success(
+                                candidates = candidates,
+                                normalizedUrl = normalizedUrl
+                            )
+                        }
                     }
                 }
             }
 
-            // Modern VK pages often render wall entries ("записи на стене") via client-side JS.
+            // Modern VK pages often render wall entries ("записи на стене") via client-side JS + cookies.
             if (context != null) {
                 val webViewUrls = buildList {
                     val clean = normalizedUrl.trimEnd('/')
                     if (!clean.contains("?")) add("$clean?own=1")
                     add(clean)
-                }
+                    val slug = clean.substringAfterLast('/')
+                    if (slug.isNotBlank()) {
+                        add("https://vk.com/$slug?own=1")
+                    }
+                }.distinct()
+
                 for (webUrl in webViewUrls) {
-                    val rendered = loadRenderedHtmlWithWebView(context, webUrl)
+                    val rendered = loadRenderedWallWithWebView(context, webUrl)
                     if (rendered != null) {
-                        if (isLoginGateUrl(rendered.first)) {
+                        if (isLoginGateUrl(rendered.finalUrl)) {
                             redirectedToLogin = true
                         }
-                        if (rendered.second.isNotBlank()) {
-                            val candidates = extractPhotoCandidatesFromHtml(rendered.second)
-                            if (candidates.isNotEmpty()) {
-                                return@withContext VkFetchResult.Success(
-                                    candidates = candidates,
-                                    normalizedUrl = normalizedUrl
-                                )
-                            }
+                        val combined = mergeCandidateLists(
+                            rendered.domCandidates,
+                            extractPhotoCandidatesFromHtml(rendered.html)
+                        )
+                        if (combined.isNotEmpty()) {
+                            return@withContext VkFetchResult.Success(
+                                candidates = combined,
+                                normalizedUrl = normalizedUrl
+                            )
                         }
                     }
                 }
@@ -174,19 +296,19 @@ object VkScheduleFetcher {
 
             if (redirectedToLogin) {
                 return@withContext VkFetchResult.Error(
-                    message = "ВКонтакте потребовал вход в аккаунт для просмотра записей на стене $normalizedUrl. Откройте страницу в браузере, сохраните фото и загрузите его кнопкой «Распознать по фото».",
+                    message = "ВКонтакте запросил вход в аккаунт для просмотра стены $normalizedUrl. Нажмите «Открыть ВК в приложении», войдите и нажмите «Считать фото со стены».",
                     normalizedUrl = normalizedUrl
                 )
             }
             if (lastStatus !in 200..299 && lastStatus != 0) {
                 return@withContext VkFetchResult.Error(
-                    message = "Не удалось загрузить стену ВКонтакте (код $lastStatus). Проверьте интернет или откройте страницу в браузере.",
+                    message = "Не удалось загрузить стену ВКонтакте (код $lastStatus). Откройте страницу в приложении или проверьте интернет.",
                     normalizedUrl = normalizedUrl
                 )
             }
 
             VkFetchResult.Error(
-                message = "На стене $normalizedUrl не найдено открытых фото в записях (возможно, ВК ограничил выдачу без входа). Сохраните фото из браузера и выберите его через «Распознать по фото».",
+                message = "Не удалось автоматически получить фото со стены $normalizedUrl (ВК мог скрыть ленту без входа). Нажмите «Открыть ВК в приложении», прокрутите стену до расписания и нажмите «Считать фото со стены».",
                 normalizedUrl = normalizedUrl
             )
         } catch (e: Exception) {
@@ -198,9 +320,30 @@ object VkScheduleFetcher {
         }
     }
 
+    suspend fun extractCandidatesFromLiveWebView(webView: WebView): List<VkPostPhotoCandidate> =
+        withContext(Dispatchers.Main) {
+            runCatching {
+                val domJson = evalJsString(webView, jsDomExtractorScript)
+                val html = evalJsString(
+                    webView,
+                    "(function(){return document.documentElement ? document.documentElement.outerHTML : '';})();"
+                )
+                val domCandidates = parseJsDomCandidates(domJson)
+                val htmlCandidates = extractPhotoCandidatesFromHtml(html)
+                mergeCandidateLists(domCandidates, htmlCandidates)
+            }.getOrDefault(emptyList())
+        }
+
+    private data class RenderedWebPage(
+        val finalUrl: String,
+        val html: String,
+        val domCandidates: List<VkPostPhotoCandidate>
+    )
+
     private fun isLoginGateUrl(url: String): Boolean {
         return url.contains("/login", ignoreCase = true) ||
-            url.contains("act=security_check", ignoreCase = true)
+            url.contains("act=security_check", ignoreCase = true) ||
+            url.contains("id.vk.", ignoreCase = true)
     }
 
     private fun extractOwnerGroupId(html: String): String? {
@@ -211,36 +354,47 @@ object VkScheduleFetcher {
     }
 
     @SuppressLint("SetJavaScriptEnabled")
-    private suspend fun loadRenderedHtmlWithWebView(
+    private suspend fun loadRenderedWallWithWebView(
         context: Context,
         url: String
-    ): Pair<String, String>? = withTimeoutOrNull(WEBVIEW_TIMEOUT_MS) {
+    ): RenderedWebPage? = withTimeoutOrNull(WEBVIEW_TIMEOUT_MS) {
         withContext(Dispatchers.Main) {
             runCatching {
                 val appCtx = context.applicationContext ?: context
+                val cookieManager = CookieManager.getInstance()
+                cookieManager.setAcceptCookie(true)
+
                 val webView = WebView(appCtx)
+                cookieManager.setAcceptThirdPartyCookies(webView, true)
+
                 try {
                     webView.settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true
-                        loadsImagesAutomatically = false
-                        blockNetworkImage = true
+                        loadsImagesAutomatically = true
+                        blockNetworkImage = false
                         userAgentString = MOBILE_CHROME_UA
-                        cacheMode = WebSettings.LOAD_NO_CACHE
+                        cacheMode = WebSettings.LOAD_DEFAULT
                     }
 
-                    val finishedUrl = suspendCancellableCoroutine<String?> { cont ->
+                    var lastLoadedUrl = url
+                    var mainFrameFailed = false
+
+                    val firstFinished = suspendCancellableCoroutine<Boolean> { cont ->
                         var resumed = false
-                        fun complete(finalUrl: String?) {
+                        fun complete(ok: Boolean) {
                             if (!resumed && cont.isActive) {
                                 resumed = true
-                                cont.resume(finalUrl)
+                                cont.resume(ok)
                             }
                         }
 
                         webView.webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, loadedUrl: String?) {
-                                complete(loadedUrl ?: url)
+                                if (!loadedUrl.isNullOrBlank()) {
+                                    lastLoadedUrl = loadedUrl
+                                }
+                                complete(true)
                             }
 
                             override fun onReceivedError(
@@ -249,40 +403,124 @@ object VkScheduleFetcher {
                                 error: WebResourceError?
                             ) {
                                 if (request?.isForMainFrame == true) {
-                                    complete(null)
+                                    mainFrameFailed = true
+                                    complete(false)
                                 }
                             }
                         }
-                        cont.invokeOnCancellation {
-                            webView.stopLoading()
-                        }
+                        cont.invokeOnCancellation { webView.stopLoading() }
                         webView.loadUrl(url)
-                    } ?: return@runCatching null
+                    }
 
-                    // Allow VK SPA hydration and trigger one wall scroll to render recent wall items
-                    delay(2200L)
-                    webView.evaluateJavascript("window.scrollBy(0, 1400);", null)
-                    delay(1100L)
+                    if (!firstFinished && mainFrameFailed) {
+                        return@runCatching null
+                    }
 
-                    val rawDom = suspendCancellableCoroutine<String?> { cont ->
-                        webView.evaluateJavascript(
-                            "(function(){return document.documentElement ? document.documentElement.outerHTML : '';})();"
-                        ) { value ->
-                            if (cont.isActive) cont.resume(value)
+                    // Poll DOM up to ~10 seconds so JS challenges, redirects, and lazy-loaded wall images finish hydrating.
+                    var bestDomCandidates = emptyList<VkPostPhotoCandidate>()
+                    var bestHtml = ""
+                    for (attempt in 0 until 14) {
+                        delay(if (attempt == 0) 1400L else 650L)
+                        val curUrl = webView.url ?: lastLoadedUrl
+                        lastLoadedUrl = curUrl
+
+                        // Scroll progressively to trigger lazy image hydration on wall posts
+                        webView.evaluateJavascript("window.scrollBy(0, 700);", null)
+
+                        val domJson = evalJsString(webView, jsDomExtractorScript)
+                        val domList = parseJsDomCandidates(domJson)
+                        if (domList.size > bestDomCandidates.size) {
+                            bestDomCandidates = domList
+                        }
+
+                        val readyState = evalJsString(webView, "document.readyState")
+                        if (bestDomCandidates.size >= 3 && readyState == "complete" && attempt >= 2) {
+                            break
+                        }
+                        if (isLoginGateUrl(curUrl) && attempt >= 4) {
+                            // Give silent auth ~3 seconds to bounce back; if still on login gate, break
+                            break
                         }
                     }
-                    val decodedHtml = rawDom?.let { jsonLiteral ->
-                        runCatching { JSONTokener(jsonLiteral).nextValue() as? String }.getOrNull()
-                    }.orEmpty()
-                    finishedUrl to decodedHtml
+
+                    bestHtml = evalJsString(
+                        webView,
+                        "(function(){return document.documentElement ? document.documentElement.outerHTML : '';})();"
+                    )
+                    cookieManager.flush()
+                    RenderedWebPage(
+                        finalUrl = webView.url ?: lastLoadedUrl,
+                        html = bestHtml,
+                        domCandidates = bestDomCandidates
+                    )
                 } finally {
                     webView.stopLoading()
                     webView.destroy()
                 }
             }.onFailure { err ->
-                Log.w(TAG, "WebView fallback unavailable for $url", err)
+                Log.w(TAG, "WebView fallback failed for $url", err)
             }.getOrNull()
         }
+    }
+
+    private suspend fun evalJsString(webView: WebView, script: String): String {
+        val raw = suspendCancellableCoroutine<String?> { cont ->
+            webView.evaluateJavascript(script) { value ->
+                if (cont.isActive) cont.resume(value)
+            }
+        } ?: return ""
+        return runCatching { JSONTokener(raw).nextValue() as? String }.getOrNull().orEmpty()
+    }
+
+    private fun parseJsDomCandidates(rawJson: String): List<VkPostPhotoCandidate> {
+        if (rawJson.isBlank() || rawJson == "[]") return emptyList()
+        return runCatching {
+            val arr = JSONArray(rawJson)
+            val list = mutableListOf<VkPostPhotoCandidate>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val url = normalizeImageUrl(obj.optString("url")) ?: continue
+                val w = obj.optInt("width", 0)
+                val h = obj.optInt("height", 0)
+                if (w in 1 until 90 && h in 1 until 90) continue
+                val postText = obj.optString("postText").trim()
+                val postDate = obj.optString("postDate").trim()
+                val postId = obj.optString("postId").ifBlank { "wall_dom_$i" }
+                list.add(
+                    VkPostPhotoCandidate(
+                        imageUrl = url,
+                        postId = postId,
+                        postDate = postDate,
+                        postText = postText,
+                        keywordScore = scorePostText(postText)
+                    )
+                )
+            }
+            list
+        }.getOrDefault(emptyList())
+    }
+
+    private fun mergeCandidateLists(
+        primary: List<VkPostPhotoCandidate>,
+        secondary: List<VkPostPhotoCandidate>
+    ): List<VkPostPhotoCandidate> {
+        val merged = mutableListOf<VkPostPhotoCandidate>()
+        val seenKeys = mutableSetOf<String>()
+        for (item in primary + secondary) {
+            val key = canonicalPhotoKey(item.imageUrl)
+            if (seenKeys.add(key)) {
+                merged.add(item)
+            }
+        }
+        return merged
+            .withIndex()
+            .sortedWith(
+                compareByDescending<IndexedValue<VkPostPhotoCandidate>> { it.value.keywordScore > 0 }
+                    .thenByDescending { it.value.keywordScore }
+                    .thenBy { it.index }
+            )
+            .map { it.value }
+            .take(MAX_CANDIDATES)
     }
 
     suspend fun downloadCandidateBitmap(imageUrl: String): Bitmap? = withContext(Dispatchers.IO) {
@@ -311,6 +549,7 @@ object VkScheduleFetcher {
     }
 
     internal fun extractPhotoCandidatesFromHtml(html: String): List<VkPostPhotoCandidate> {
+        if (html.isBlank()) return emptyList()
         val postBlocks = splitWallPostBlocks(html)
         val rawCandidates = mutableListOf<VkPostPhotoCandidate>()
 
@@ -333,30 +572,10 @@ object VkScheduleFetcher {
             }
         }
 
-        // Deduplicate by canonical path while keeping first/highest-res occurrence
-        val seenKeys = mutableSetOf<String>()
-        val deduped = mutableListOf<VkPostPhotoCandidate>()
-        for (candidate in rawCandidates) {
-            val key = canonicalPhotoKey(candidate.imageUrl)
-            if (seenKeys.add(key)) {
-                deduped.add(candidate)
-            }
-        }
-
-        // Prioritize wall entries with prayer-schedule keywords while preserving wall recency within tiers
-        return deduped
-            .withIndex()
-            .sortedWith(
-                compareByDescending<IndexedValue<VkPostPhotoCandidate>> { it.value.keywordScore > 0 }
-                    .thenByDescending { it.value.keywordScore }
-                    .thenBy { it.index }
-            )
-            .map { it.value }
-            .take(MAX_CANDIDATES)
+        return mergeCandidateLists(rawCandidates, emptyList())
     }
 
     private fun splitWallPostBlocks(html: String): List<String> {
-        // Note: never split on inner classes like wi_body, otherwise postId/date and body/photos get separated.
         val outerContainerRegex = Regex(
             """<(?:div|article)[^>]+(?:class="[^"]*\b(?:wall_item|wall_post|post)\b[^"]*"|data-post-id="wall-|data-testid="post")[^>]*>""",
             RegexOption.IGNORE_CASE
@@ -372,7 +591,6 @@ object VkScheduleFetcher {
             return blocks
         }
 
-        // Fallback for modern VK SSR/SPA markup keyed around wall-<owner>_<postId> links/anchors
         val wallAnchorRegex = Regex("""wall-\d+_\d+""")
         val seenIds = mutableSetOf<String>()
         val uniqueAnchors = mutableListOf<MatchResult>()
@@ -425,7 +643,6 @@ object VkScheduleFetcher {
             val cleaned = stripHtml(textMatch.groupValues[1]).take(240)
             if (cleaned.isNotBlank()) return cleaned
         }
-        // Fallback: check image alt text or nearby block text for schedule keywords
         val altMatch = Regex("""alt="([^"]{6,200})"""").find(block)
         if (altMatch != null) {
             return stripHtml(altMatch.groupValues[1]).take(200)
@@ -436,12 +653,10 @@ object VkScheduleFetcher {
     private fun extractImageUrlsFromBlock(block: String): List<String> {
         val urls = mutableListOf<String>()
 
-        // 1. High-res data-src_big="URL|width|height"
         Regex("""data-src_big="([^"|]+)""").findAll(block).forEach {
             normalizeImageUrl(it.groupValues[1])?.let(urls::add)
         }
 
-        // 2. Responsive srcset / data-srcset (pick largest resolution entry)
         Regex("""(?:data-srcset|srcset)\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
             .findAll(block)
             .forEach { match ->
@@ -450,21 +665,18 @@ object VkScheduleFetcher {
                 }
             }
 
-        // 3. Embedded JSON photo sizes (supports both escaped \\/\\/ and unescaped https:// URLs)
         Regex(""""(?:orig_url|w_src|z_src|y_src|x_src|base_url|url|src)"\s*:\s*"((?:https?:)?(?:\\\\/|/){2}[^"]+)"""")
             .findAll(block)
             .forEach {
                 normalizeImageUrl(it.groupValues[1])?.let(urls::add)
             }
 
-        // 4. CSS background-image: url(...)
         Regex("""background-image\s*:\s*url\(\s*['"]?([^'")]+)['"]?\s*\)""", RegexOption.IGNORE_CASE)
             .findAll(block)
             .forEach {
                 normalizeImageUrl(it.groupValues[1])?.let(urls::add)
             }
 
-        // 5. Standard <img> tags
         Regex("""<img[^>]+(?:data-src|src)\s*=\s*['"]([^'"]+)['"]""", RegexOption.IGNORE_CASE)
             .findAll(block)
             .forEach {
@@ -506,18 +718,20 @@ object VkScheduleFetcher {
             return null
         }
         val low = url.lowercase(Locale.ROOT)
-        // Skip avatars, UI icons, emojis, stickers, SVGs, tiny squares
         val isVkMediaHost = low.contains("userapi.com") ||
             low.contains("vkuserphoto") ||
             low.contains("vkusercdn") ||
             low.contains("vk-cdn") ||
             low.contains("mycdn.me") ||
+            low.contains("vk.me") ||
+            low.contains("okcdn.ru") ||
             low.contains("sun")
         if (!isVkMediaHost) return null
         if (low.contains("ava=1") ||
             low.contains("camera_") ||
             low.contains("deactivated") ||
-            low.contains("/images/") ||
+            low.contains("vk.com/images/") ||
+            low.contains("vk.ru/images/") ||
             low.contains("/emoji/") ||
             low.contains("sticker") ||
             low.contains(".svg") ||
@@ -575,10 +789,7 @@ object VkScheduleFetcher {
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
-                setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
-                )
+                setRequestProperty("User-Agent", MOBILE_CHROME_UA)
                 setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
                 setRequestProperty("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8")
                 if (cookies.isNotEmpty()) {
@@ -627,10 +838,7 @@ object VkScheduleFetcher {
                 readTimeout = READ_TIMEOUT_MS
                 requestMethod = "GET"
                 setRequestProperty("Referer", referer)
-                setRequestProperty(
-                    "User-Agent",
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Mobile Safari/537.36"
-                )
+                setRequestProperty("User-Agent", MOBILE_CHROME_UA)
             }
 
             try {

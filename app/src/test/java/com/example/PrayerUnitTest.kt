@@ -354,4 +354,59 @@ class PrayerUnitTest {
         val aiClient = Firebase.ai(app = app!!)
         assertNotNull(aiClient)
     }
+
+    @Test
+    fun onDeviceOcrParserReconstructsRowsAndHandlesSplitTimesAndTwoColumns() {
+        val tokens = listOf(
+            // Header with month & year
+            com.example.data.ai.OcrToken("Ноябрь", 40, 10, 120, 34),
+            com.example.data.ai.OcrToken("2026", 130, 10, 190, 34),
+            // Row 1 (two columns side-by-side: day 1 on left, day 16 on right, plus split "05:" "14")
+            com.example.data.ai.OcrToken("1", 10, 60, 26, 80),
+            com.example.data.ai.OcrToken("05:", 40, 60, 72, 80),
+            com.example.data.ai.OcrToken("14", 75, 60, 98, 80),
+            com.example.data.ai.OcrToken("07.35", 110, 60, 160, 80),
+            com.example.data.ai.OcrToken("12:18", 170, 60, 220, 80),
+            com.example.data.ai.OcrToken("14:25", 230, 60, 280, 80),
+            com.example.data.ai.OcrToken("16:08", 290, 60, 340, 80),
+            com.example.data.ai.OcrToken("17:52", 350, 60, 400, 80),
+
+            com.example.data.ai.OcrToken("16", 430, 62, 456, 82),
+            com.example.data.ai.OcrToken("05:45", 470, 62, 520, 82),
+            com.example.data.ai.OcrToken("08:05", 530, 62, 580, 82),
+            com.example.data.ai.OcrToken("12:16", 590, 62, 640, 82),
+            com.example.data.ai.OcrToken("14:05", 650, 62, 700, 82),
+            com.example.data.ai.OcrToken("15:42", 710, 62, 760, 82),
+            com.example.data.ai.OcrToken("17:30", 770, 62, 820, 82),
+
+            // Row 2 (12h PM afternoon times that should convert to 24h)
+            com.example.data.ai.OcrToken("2", 10, 100, 26, 120),
+            com.example.data.ai.OcrToken("O5:16", 40, 100, 90, 120),
+            com.example.data.ai.OcrToken("07:37", 110, 100, 160, 120),
+            com.example.data.ai.OcrToken("12:18", 170, 100, 220, 120),
+            com.example.data.ai.OcrToken("2:24", 230, 100, 280, 120),
+            com.example.data.ai.OcrToken("4:06", 290, 100, 340, 120),
+            com.example.data.ai.OcrToken("5:50", 350, 100, 400, 120)
+        )
+
+        val draft = com.example.data.ai.OnDeviceScheduleOcrParser.parseTokens(
+            tokens = tokens,
+            rawText = "Расписание намазов Ноябрь 2026",
+            defaultYear = 2026,
+            defaultMonth = 10,
+            defaultName = "Тест"
+        )
+
+        assertNull(draft.errorMessage)
+        assertEquals(2026, draft.year)
+        assertEquals(11, draft.month)
+        assertEquals(3, draft.days.size)
+        assertEquals(1, draft.days[0].dayOfMonth)
+        assertEquals(5 * 60 + 14, draft.days[0].fajrMin)
+        assertEquals(2, draft.days[1].dayOfMonth)
+        assertEquals(14 * 60 + 24, draft.days[1].asrMin)
+        assertEquals(16 * 60 + 6, draft.days[1].maghribMin)
+        assertEquals(16, draft.days[2].dayOfMonth)
+        assertTrue(com.example.data.ai.OnDeviceScheduleOcrParser.isLikelyPrayerSchedule(draft, "Ноябрь 2026"))
+    }
 }

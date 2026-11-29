@@ -17,6 +17,7 @@ import com.example.data.notifications.PrayerAlarmScheduler
 import com.example.data.notifications.PrayerNotificationHelper
 import com.example.data.vk.DEFAULT_VK_MOSQUE_URL
 import com.example.data.vk.VkFetchResult
+import com.example.data.vk.VkPostPhotoCandidate
 import com.example.data.vk.VkScheduleFetcher
 import com.example.domain.AdhkarCatalog
 import com.example.domain.AdhkarPeriod
@@ -373,8 +374,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun syncFromVkCommunity(communityUrl: String = DEFAULT_VK_MOSQUE_URL) {
         if (photoUiStatus.value.first || vkSyncState.value.first != null) return
         val normalizedUrl = VkScheduleFetcher.normalizeVkUrl(communityUrl)
-        val (y, m) = selectedYearMonth.value
-        val defaultTitle = "Мечеть ВК (${russianMonthName(m)} $y)"
 
         viewModelScope.launch {
             photoUiStatus.value = false to null
@@ -387,72 +386,98 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _snackbarEvents.tryEmit(fetchResult.message)
                 }
                 is VkFetchResult.Success -> {
-                    val candidates = fetchResult.candidates.take(10)
-                    val foundSchedules = mutableListOf<VkRecognizedSchedule>()
-                    var rejectedNonSchedule = 0
-                    var inspectedCount = 0
-                    var lastInspectionError: String? = null
-
-                    for ((idx, candidate) in candidates.withIndex()) {
-                        vkSyncState.value = Triple(
-                            "Проверяем фото ${idx + 1} из ${candidates.size} со стены (отбираем расписание молитв)…",
-                            emptyList(),
-                            fetchResult.normalizedUrl
-                        )
-                        val bitmap = VkScheduleFetcher.downloadCandidateBitmap(candidate.imageUrl) ?: continue
-                        inspectedCount++
-                        when (
-                            val inspection = photoExtractor.inspectAndExtractVkPhoto(
-                                bitmap = bitmap,
-                                defaultYear = y,
-                                defaultMonth = m,
-                                defaultName = defaultTitle
-                            )
-                        ) {
-                            is VkPhotoInspectionResult.ScheduleFound -> {
-                                foundSchedules.add(VkRecognizedSchedule(candidate, inspection.draft))
-                                // Keep scanning a few more only if we want other months, max 3 found schedules
-                                if (foundSchedules.size >= 3) break
-                            }
-                            is VkPhotoInspectionResult.NotPrayerSchedule -> {
-                                rejectedNonSchedule++
-                            }
-                            is VkPhotoInspectionResult.Error -> {
-                                lastInspectionError = inspection.message
-                            }
-                        }
-                    }
-
-                    vkSyncState.value = Triple(null, emptyList(), fetchResult.normalizedUrl)
-
-                    when {
-                        foundSchedules.size == 1 -> {
-                            val item = foundSchedules.first()
-                            pendingImportDraft.value = item.draft
-                            val filterNote = if (rejectedNonSchedule > 0) {
-                                " (отфильтровано других фото: $rejectedNonSchedule)"
-                            } else ""
-                            _snackbarEvents.tryEmit(
-                                "Найдено расписание со стены ВК: ${item.draft.days.size} дн.$filterNote"
-                            )
-                        }
-                        foundSchedules.size > 1 -> {
-                            vkSyncState.value = Triple(null, foundSchedules, fetchResult.normalizedUrl)
-                            _snackbarEvents.tryEmit(
-                                "Найдено расписаний со стены ВК: ${foundSchedules.size}"
-                            )
-                        }
-                        lastInspectionError != null && rejectedNonSchedule == 0 -> {
-                            photoUiStatus.value = false to lastInspectionError
-                            _snackbarEvents.tryEmit(lastInspectionError)
-                        }
-                        else -> {
-                            val msg = "В последних записях на стене $normalizedUrl не найдено фото с расписанием молитв (проверено фото: $inspectedCount, пропущено без расписания: $rejectedNonSchedule)."
-                            photoUiStatus.value = false to msg
-                            _snackbarEvents.tryEmit(msg)
-                        }
-                    }
+                    processVkCandidates(fetchResult.candidates, fetchResult.normalizedUrl)
                 }
+            }
+        }
+    }
+
+    fun syncFromVkCandidates(
+        candidates: List<VkPostPhotoCandidate>,
+        communityUrl: String = DEFAULT_VK_MOSQUE_URL
+    ) {
+        if (photoUiStatus.value.first || vkSyncState.value.first != null) return
+        val normalizedUrl = VkScheduleFetcher.normalizeVkUrl(communityUrl)
+        if (candidates.isEmpty()) {
+            val msg = "На открытой странице не найдено фото записей. Прокрутите стену до фото расписания и повторите."
+            photoUiStatus.value = false to msg
+            _snackbarEvents.tryEmit(msg)
+            return
+        }
+        viewModelScope.launch {
+            photoUiStatus.value = false to null
+            processVkCandidates(candidates, normalizedUrl)
+        }
+    }
+
+    private suspend fun processVkCandidates(
+        rawCandidates: List<VkPostPhotoCandidate>,
+        normalizedUrl: String
+    ) {
+        val (y, m) = selectedYearMonth.value
+        val defaultTitle = "Мечеть ВК (${russianMonthName(m)} $y)"
+        val candidates = rawCandidates.take(12)
+        val foundSchedules = mutableListOf<VkRecognizedSchedule>()
+        var rejectedNonSchedule = 0
+        var inspectedCount = 0
+        var lastInspectionError: String? = null
+
+        for ((idx, candidate) in candidates.withIndex()) {
+            vkSyncState.value = Triple(
+                "Проверяем фото ${idx + 1} из ${candidates.size} со стены (отбираем расписание молитв)…",
+                emptyList(),
+                normalizedUrl
+            )
+            val bitmap = VkScheduleFetcher.downloadCandidateBitmap(candidate.imageUrl) ?: continue
+            inspectedCount++
+            when (
+                val inspection = photoExtractor.inspectAndExtractVkPhoto(
+                    bitmap = bitmap,
+                    defaultYear = y,
+                    defaultMonth = m,
+                    defaultName = defaultTitle
+                )
+            ) {
+                is VkPhotoInspectionResult.ScheduleFound -> {
+                    foundSchedules.add(VkRecognizedSchedule(candidate, inspection.draft))
+                    if (foundSchedules.size >= 3) break
+                }
+                is VkPhotoInspectionResult.NotPrayerSchedule -> {
+                    rejectedNonSchedule++
+                }
+                is VkPhotoInspectionResult.Error -> {
+                    lastInspectionError = inspection.message
+                }
+            }
+        }
+
+        vkSyncState.value = Triple(null, emptyList(), normalizedUrl)
+
+        when {
+            foundSchedules.size == 1 -> {
+                val item = foundSchedules.first()
+                pendingImportDraft.value = item.draft
+                val filterNote = if (rejectedNonSchedule > 0) {
+                    " (отфильтровано других фото: $rejectedNonSchedule)"
+                } else ""
+                _snackbarEvents.tryEmit(
+                    "Найдено расписание со стены ВК: ${item.draft.days.size} дн.$filterNote"
+                )
+            }
+            foundSchedules.size > 1 -> {
+                vkSyncState.value = Triple(null, foundSchedules, normalizedUrl)
+                _snackbarEvents.tryEmit(
+                    "Найдено расписаний со стены ВК: ${foundSchedules.size}"
+                )
+            }
+            lastInspectionError != null && rejectedNonSchedule == 0 -> {
+                photoUiStatus.value = false to lastInspectionError
+                _snackbarEvents.tryEmit(lastInspectionError)
+            }
+            else -> {
+                val msg = "В просмотренных записях на стене $normalizedUrl не найдено фото с таблицей молитв (проверено фото: $inspectedCount, пропущено без расписания: $rejectedNonSchedule)."
+                photoUiStatus.value = false to msg
+                _snackbarEvents.tryEmit(msg)
             }
         }
     }

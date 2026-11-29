@@ -73,6 +73,7 @@ import com.example.ui.screens.TodayScreen
 import com.example.ui.screens.VkFoundSchedulesDialog
 import com.example.ui.screens.VkSyncDialog
 import com.example.ui.screens.VkSyncProgressDialog
+import com.example.ui.screens.VkWebBrowserDialog
 import com.example.ui.theme.MihrabTheme
 import java.io.File
 import java.util.Locale
@@ -145,6 +146,7 @@ fun MihrabApp(
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingDraftExportMeta by remember { mutableStateOf<Triple<String, Int, Int>?>(null) }
     var showVkSyncDialog by remember { mutableStateOf(false) }
+    var vkInAppBrowserUrl by remember { mutableStateOf<String?>(null) }
 
     fun openUrlInBrowser(rawUrl: String) {
         val normalized = VkScheduleFetcher.normalizeVkUrl(rawUrl)
@@ -405,7 +407,7 @@ fun MihrabApp(
                                     onNextMonth = viewModel::nextMonth,
                                     onJumpToCurrentMonth = viewModel::jumpToCurrentMonth,
                                     onOpenVkSync = { showVkSyncDialog = true },
-                                    onOpenVkInBrowser = ::openUrlInBrowser,
+                                    onOpenVkInBrowser = { url -> vkInAppBrowserUrl = url },
                                     onPickPhoto = {
                                         pickPhotoLauncher.launch(
                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -523,8 +525,23 @@ fun MihrabApp(
                         showVkSyncDialog = false
                         viewModel.syncFromVkCommunity(url)
                     },
+                    onOpenInAppBrowser = { url ->
+                        showVkSyncDialog = false
+                        vkInAppBrowserUrl = url
+                    },
                     onOpenInBrowser = { url ->
                         openUrlInBrowser(url)
+                    }
+                )
+            }
+
+            vkInAppBrowserUrl?.let { targetUrl ->
+                VkWebBrowserDialog(
+                    initialUrl = targetUrl,
+                    onDismiss = { vkInAppBrowserUrl = null },
+                    onScanPagePhotos = { candidates, currentUrl ->
+                        vkInAppBrowserUrl = null
+                        viewModel.syncFromVkCandidates(candidates, currentUrl)
                     }
                 )
             }
